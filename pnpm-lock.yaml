@@ -67,7 +67,7 @@ importers:
         version: 3.0.0
       satori-astro:
         specifier: ^0.4.0
-        version: 0.4.0(astro@7.4.2(@astrojs/markdown-remark@7.3.4)(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))(sharp@0.35.5(@types/node@24.19.2))
+        version: 0.4.1(astro@7.4.2(@astrojs/markdown-remark@7.3.4)(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))(sharp@0.35.5(@types/node@24.19.2))
       satori-html:
         specifier: ^0.3.2
         version: 0.3.2
@@ -2740,10 +2740,10 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  satori-astro@0.4.0:
-    resolution: {integrity: sha512-mxywTqpPnmAz256UhiwnmybMooDyNTFWm4Z0O4d+v83Ejhsr5h1vOs4+DSf90WYBJCidJqNHKmZFekCFuDurcQ==}
+  satori-astro@0.4.1:
+    resolution: {integrity: sha512-EJ3bnMPfQhttjo85rhbc4FVcMzgM2PIzPMU2aaCkvoMjykwTeGA4dtd4wRDNWwww5srpe/o4oi3Xu7ssjAnpKw==}
     peerDependencies:
-      astro: ^4.12.0 || ^5.0.0 || ^6.0.0
+      astro: ^4.12.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
       sharp: '>=0.33.3 <1.0.0'
 
   satori-html@0.3.2:
@@ -6527,7 +6527,7 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  satori-astro@0.4.0(astro@7.4.2(@astrojs/markdown-remark@7.3.4)(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))(sharp@0.35.5(@types/node@24.19.2)):
+  satori-astro@0.4.1(astro@7.4.2(@astrojs/markdown-remark@7.3.4)(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))(sharp@0.35.5(@types/node@24.19.2)):
     dependencies:
       astro: 7.4.2(@astrojs/markdown-remark@7.3.4)(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1)
       satori: 0.26.0
