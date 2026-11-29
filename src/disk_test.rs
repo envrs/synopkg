@@ -1,8 +1,9 @@
 use {
   crate::{
     disk::{
-      Disk, File, PackageManager, PendingYamlOp, empty_yaml_file, ensure_object_path, insert_catalog_definition, json_view,
-      parse_yaml_file, remove_catalog_definition, remove_prop, render_yaml_bytes, set_nested_prop, set_prop,
+      Disk, DiskIoError, File, PackageManager, PendingYamlOp, detect_formatting, empty_yaml_file, ensure_object_path,
+      insert_catalog_definition, json_values_differ, json_view, parse_yaml_file, remove_catalog_definition, remove_prop, render_yaml_bytes,
+      set_nested_prop, set_prop,
     },
     specifier::Specifier,
     test::mock_disk::MockDiskIo,
@@ -24,16 +25,27 @@ fn json_file_from_value(value: serde_json::Value) -> File<serde_json::Value> {
 fn detects_pnpm_from_workspace_yaml_without_lockfile() {
   let mut io = MockDiskIo::new();
   io.add_file("pnpm-workspace.yaml", "packages:\n  - 'apps/*'\n".to_string());
-  let disk = Disk::from_workspace(&io, io.root());
+  let disk = Disk::from_workspace(&io, io.root()).unwrap();
   assert_eq!(disk.package_manager, Some(PackageManager::Pnpm));
   assert!(disk.pnpm_workspace.is_some(), "pnpm-workspace.yaml should be loaded");
+}
+
+#[test]
+fn reports_invalid_pnpm_workspace_yaml_instead_of_ignoring_it() {
+  let mut io = MockDiskIo::new();
+  io.add_file("pnpm-workspace.yaml", "catalogs:\n  tooling: [\n".to_string());
+  let err = Disk::from_workspace(&io, io.root()).unwrap_err();
+  assert!(
+    matches!(err, DiskIoError::YamlParse(_)),
+    "malformed workspace YAML must be reported, got {err:?}"
+  );
 }
 
 #[test]
 fn detects_bun_from_legacy_binary_lockfile() {
   let mut io = MockDiskIo::new();
   io.add_file("bun.lockb", String::new());
-  let disk = Disk::from_workspace(&io, io.root());
+  let disk = Disk::from_workspace(&io, io.root()).unwrap();
   assert_eq!(disk.package_manager, Some(PackageManager::Bun));
 }
 
@@ -41,7 +53,7 @@ fn detects_bun_from_legacy_binary_lockfile() {
 fn file_dirty_defaults_false() {
   let mut io = MockDiskIo::new();
   io.add_file("package.json", "{\"name\":\"root\"}".to_string());
-  let disk = Disk::from_workspace(&io, io.root());
+  let disk = Disk::from_workspace(&io, io.root()).unwrap();
   let pkg = disk.package_json_root().expect("root should be loaded");
   assert!(!pkg.dirty, "freshly parsed File should default dirty=false");
   assert!(!pkg.is_dirty(), "is_dirty() should match field");
@@ -65,7 +77,7 @@ fn file_dirty_settable() {
 fn disk_from_workspace_works_without_lifetime() {
   // Disk owns no borrow of `io`; returned Disk has no lifetime parameter.
   let io = MockDiskIo::new();
-  let disk: Disk = Disk::from_workspace(&io, io.root());
+  let disk: Disk = Disk::from_workspace(&io, io.root()).unwrap();
   // Drop io to prove Disk does not borrow it.
   drop(io);
   assert!(disk.package_json_root().is_none());
@@ -90,7 +102,7 @@ fn disk_constructs_without_io_field() {
 fn disk_root_idx_set_when_root_pkg_exists() {
   let mut io = MockDiskIo::new();
   io.add_file("package.json", "{\"name\":\"root\"}".to_string());
-  let disk = Disk::from_workspace(&io, io.root());
+  let disk = Disk::from_workspace(&io, io.root()).unwrap();
   assert_eq!(disk.package_json_root_idx, Some(0), "root_idx should be Some(0) when root exists");
   assert_eq!(disk.package_json_files.len(), 1, "root pkg should be in package_json_files");
   let root = disk.package_json_root().expect("root accessor returns Some");
@@ -107,7 +119,7 @@ fn disk_load_package_files_appends_after_root() {
   io.add_file("package.json", "{\"name\":\"root\"}".to_string());
   io.add_file("packages/a/package.json", "{\"name\":\"a\"}".to_string());
   io.add_file("packages/b/package.json", "{\"name\":\"b\"}".to_string());
-  let mut disk = Disk::from_workspace(&io, io.root());
+  let mut disk = Disk::from_workspace(&io, io.root()).unwrap();
   assert_eq!(disk.package_json_files.len(), 1, "starts with just root");
   let a_path = io.root().join("packages/a/package.json");
   let b_path = io.root().join("packages/b/package.json");
@@ -120,7 +132,7 @@ fn disk_load_package_files_skips_root_path() {
   let mut io = MockDiskIo::new();
   io.add_file("package.json", "{\"name\":\"root\"}".to_string());
   io.add_file("packages/a/package.json", "{\"name\":\"a\"}".to_string());
-  let mut disk = Disk::from_workspace(&io, io.root());
+  let mut disk = Disk::from_workspace(&io, io.root()).unwrap();
   let root_path = io.root().join("package.json");
   let a_path = io.root().join("packages/a/package.json");
   disk.load_package_files(&io, &[root_path, a_path]);
@@ -192,6 +204,36 @@ fn yaml_from(raw: &str) -> crate::disk::YamlFile {
 fn render(yaml: &crate::disk::YamlFile) -> String {
   let bytes = render_yaml_bytes(yaml).expect("render must succeed");
   String::from_utf8(bytes).expect("output must be UTF-8")
+}
+
+/// Pretty-printed package.json text with `newline` between every line and after the last (10 breaks).
+fn nested_json_raw(newline: &str) -> String {
+  [
+    "{",
+    "  \"name\": \"pkg\",",
+    "  \"version\": \"1.0.0\",",
+    "  \"dependencies\": {",
+    "    \"react\": \"17.0.0\"",
+    "  },",
+    "  \"files\": [",
+    "    \"dist\"",
+    "  ]",
+    "}",
+    "",
+  ]
+  .join(newline)
+}
+
+/// Fails on a bare LF or a lone CR, and when fewer than `at_least` breaks exist.
+fn assert_all_breaks_are_crlf(text: &str, at_least: usize) {
+  let crlf = text.matches("\r\n").count();
+  assert!(
+    crlf >= at_least,
+    "expected at least {at_least} CRLF breaks, found {crlf} in {text:?}"
+  );
+  assert_eq!(text.matches('\n').count(), crlf, "bare LF among the CRLF breaks in {text:?}");
+  assert_eq!(text.matches('\r').count(), crlf, "lone CR among the CRLF breaks in {text:?}");
+  assert!(text.ends_with("\r\n"), "expected a trailing CRLF in {text:?}");
 }
 
 #[test]
@@ -387,6 +429,15 @@ fn remove_absent_dep_records_no_patch() {
 }
 
 #[test]
+fn remove_from_non_mapping_block_records_no_patch() {
+  let mut yaml = yaml_from("catalog: ~\n");
+  let removed = remove_catalog_definition(&mut yaml, "default", "react");
+  assert!(!removed, "remove returns false when block is not a mapping");
+  assert!(yaml.patches.is_empty(), "no patch pushed when nothing removed");
+  assert!(!yaml.dirty, "dirty stays false on no-op remove");
+}
+
+#[test]
 fn yamlpatch_add_quotes_keys_with_reserved_chars() {
   // Keys that start with reserved YAML chars (`@`, `` ` ``) or contain
   // syntactically significant punctuation must be quoted on output,
@@ -500,6 +551,54 @@ fn yamlpatch_add_creates_missing_named_catalog_parent() {
   assert!(out.contains("react: ^16.0.0"), "legacy.react inserted:\n{out}");
 }
 
+/// (label, raw with `\n` breaks, catalog to insert `lodash` into)
+const YAML_ADD_CASES: [(&str, &str, &str); 4] = [
+  (
+    "entry added to an existing default block",
+    "packages:\n  - \"p/*\"\ncatalog:\n  react: ^18.0.0\n",
+    "default",
+  ),
+  ("missing default block created", "packages:\n  - \"p/*\"\n", "default"),
+  (
+    "entry added to an existing named catalog",
+    "catalogs:\n  legacy:\n    react: ^16.0.0\n",
+    "legacy",
+  ),
+  ("missing named catalog created", "catalog:\n  react: ^18.0.0\n", "legacy"),
+];
+
+#[test]
+fn yamlpatch_add_to_crlf_file_writes_crlf_on_every_added_line() {
+  for (label, lf_raw, catalog) in YAML_ADD_CASES {
+    let mut yaml = yaml_from(&lf_raw.replace('\n', "\r\n"));
+    insert_catalog_definition(&mut yaml, catalog, "lodash", &Specifier::new("^4.0.0"));
+    let out = render(&yaml);
+    assert!(out.contains("lodash: ^4.0.0"), "{label}: lodash inserted:\n{out:?}");
+    assert_all_breaks_are_crlf(&out, 3);
+  }
+}
+
+#[test]
+fn yamlpatch_replace_and_remove_in_crlf_file_keep_crlf() {
+  let raw = "catalog:\r\n  react: ^17.0.0\r\n  lodash: ^4.0.0\r\n";
+  let mut replaced = yaml_from(raw);
+  insert_catalog_definition(&mut replaced, "default", "react", &Specifier::new("^18.0.0"));
+  assert_eq!(render(&replaced), "catalog:\r\n  react: ^18.0.0\r\n  lodash: ^4.0.0\r\n");
+  let mut removed = yaml_from(raw);
+  remove_catalog_definition(&mut removed, "default", "react");
+  assert_eq!(render(&removed), "catalog:\r\n  lodash: ^4.0.0\r\n");
+}
+
+#[test]
+fn fresh_yaml_ends_with_exactly_one_newline() {
+  let mut created = empty_yaml_file(PathBuf::from("/test/pnpm-workspace.yaml"));
+  insert_catalog_definition(&mut created, "default", "react", &Specifier::new("^18.0.0"));
+  assert_eq!(render(&created), "catalog:\n  react: ^18.0.0\n", "auto-created file");
+  // No recorded patches also takes the fresh-serialise path.
+  let unpatched = yaml_from("catalog:\n  react: ^18.0.0\n");
+  assert_eq!(render(&unpatched), "catalog:\n  react: ^18.0.0\n", "existing file without patches");
+}
+
 #[test]
 fn yamlpatch_error_surfaces_as_disk_io_error() {
   // T11: pushing a Replace patch at a route that does not exist in
@@ -531,13 +630,12 @@ fn indent_override_noops_on_existing_yaml() {
   let mut io = MockDiskIo::new();
   io.add_file("test/pnpm-workspace.yaml", "placeholder for path lookup".to_string());
   // Drive the public write helper with a 2-space override.
-  let fallback = crate::disk::DetectedFormatting::default();
   // Add a patch so the yamlpatch path runs.
   let specifier = Specifier::new("^18.0.0");
   insert_catalog_definition(&mut yaml, "default", "react", &specifier);
   // Write into the mock so we can read back.
   yaml.filepath = io.root().join("pnpm.yaml");
-  crate::disk::write_yaml_file(&mut yaml, &io, Some("  "), &fallback).expect("write must succeed");
+  crate::disk::write_yaml_file(&mut yaml, &io, Some("  ")).expect("write must succeed");
   let written = io.written_text(&yaml.filepath).expect("yaml was written");
   assert!(
     written.contains("    react: ^18.0.0"),
@@ -553,9 +651,8 @@ fn indent_override_applies_to_fresh_yaml() {
   let specifier = Specifier::new("^18.0.0");
   insert_catalog_definition(&mut yaml, "default", "react", &specifier);
   let io = MockDiskIo::new();
-  let fallback = crate::disk::DetectedFormatting::default();
   yaml.filepath = io.root().join("pnpm.yaml");
-  crate::disk::write_yaml_file(&mut yaml, &io, Some("    "), &fallback).expect("write must succeed");
+  crate::disk::write_yaml_file(&mut yaml, &io, Some("    ")).expect("write must succeed");
   let written = io.written_text(&yaml.filepath).expect("yaml was written");
   // yaml_serde's to_string respects the `formatting.indent` we set —
   // it actually uses 2 spaces by default, so the assertion targets
@@ -671,6 +768,67 @@ fn json_view_returns_owned_eager() {
   assert_eq!(first, second, "owned Values must contain equal data");
 }
 
+#[test]
+fn detects_tab_indent_and_crlf_newline() {
+  let formatting = detect_formatting("{\r\n\t\"a\": 1\r\n}\r\n");
+  assert_eq!(formatting.indent, "\t");
+  assert_eq!(formatting.newline, "\r\n");
+}
+
+#[test]
+fn detects_newline_by_strict_plurality_of_crlf_lf_and_cr() {
+  let cases: [(&str, &str, &str); 4] = [
+    ("cr only", "{\r  \"a\": 1\r}\r", "\r"),
+    ("lf-cr pairs tie lf against cr", "{\n\r  \"a\": 1,\n\r  \"b\": 2\n\r}\n\r", "\n"),
+    (
+      "cr plurality over one lf and one crlf",
+      "{\r  \"a\": 1,\r  \"b\": 2,\r  \"c\": 3,\n  \"d\": 4\r\n}",
+      "\r",
+    ),
+    ("empty", "", "\n"),
+  ];
+  for (name, raw, expected) in cases {
+    assert_eq!(detect_formatting(raw).newline, expected, "{name}: {raw:?}");
+  }
+}
+
+#[test]
+fn falls_back_to_two_spaces_when_indent_cannot_be_detected() {
+  // A single-line file gives detect_indent nothing to infer an indent from.
+  let formatting = detect_formatting("{\"a\":1}");
+  assert_eq!(formatting.indent, "  ");
+}
+
+#[test]
+fn json_values_differ_is_order_aware_for_objects() {
+  // serde_json's `preserve_order` `Value::eq` ignores key order, but
+  // synopkg's sort rules care about it — hence this separate helper.
+  assert!(json_values_differ(&json!({ "a": 1, "b": 2 }), &json!({ "b": 2, "a": 1 })));
+  assert!(!json_values_differ(&json!({ "a": 1, "b": 2 }), &json!({ "a": 1, "b": 2 })));
+}
+
+#[test]
+fn json_values_differ_detects_array_order_changes() {
+  assert!(json_values_differ(&json!(["react", "vue"]), &json!(["vue", "react"])));
+}
+
+#[test]
+fn render_yaml_bytes_skips_a_remove_whose_route_no_longer_resolves() {
+  // Removing the only key under `catalog:` collapses the parent block, so a
+  // second Remove that still targets `catalog` no longer resolves. Per
+  // `render_yaml_bytes`'s documented contract this is skipped, not an error.
+  let mut yaml = yaml_from("catalog:\n  react: ^18.0.0\n");
+  yaml.patches.push(PendingYamlOp::Remove {
+    segments: vec!["catalog".to_string(), "react".to_string()],
+  });
+  yaml.patches.push(PendingYamlOp::Remove {
+    segments: vec!["catalog".to_string()],
+  });
+  yaml.dirty = true;
+  let result = render_yaml_bytes(&yaml);
+  assert!(result.is_ok(), "dangling remove should be skipped, not error: {result:?}");
+}
+
 mod disk_ops {
   use {
     super::*,
@@ -765,30 +923,77 @@ mod disk_ops {
 
   #[test]
   fn serialize_preserves_lf_newline() {
-    let raw = "{\n  \"name\": \"pkg\"\n}\n";
-    let file = file_from_raw(raw);
-    let fmt = detect_formatting(raw);
-    let result = serialise_file(&file, fmt);
-    assert!(result.ends_with('\n'), "expected trailing LF");
-    assert!(
-      !result.ends_with("\r\n"),
-      "expected LF only, not CRLF, got bytes: {:?}",
-      result.as_bytes().iter().rev().take(4).collect::<Vec<_>>()
-    );
+    let raw = nested_json_raw("\n");
+    let file = file_from_raw(&raw);
+    let result = serialise_file(&file, detect_formatting(&raw));
+    assert_eq!(result, raw);
   }
 
   #[test]
   fn serialize_preserves_crlf_newline() {
-    let raw = "{\n  \"name\": \"pkg\"\n}\n";
-    let raw = raw.replace('\n', "\r\n");
+    let raw = nested_json_raw("\r\n");
     let file = file_from_raw(&raw);
-    let fmt = detect_formatting(&raw);
+    let result = serialise_file(&file, detect_formatting(&raw));
+    assert_eq!(result, raw);
+  }
+
+  #[test]
+  fn serialize_follows_the_dominant_newline_of_mixed_input() {
+    // 4 CRLF against 1 LF.
+    let raw = "{\r\n  \"name\": \"pkg\",\r\n  \"version\": \"1.0.0\",\r\n  \"private\": true\n}\r\n";
+    let file = file_from_raw(raw);
+    let result = serialise_file(&file, detect_formatting(raw));
+    assert_all_breaks_are_crlf(&result, 5);
+  }
+
+  #[test]
+  fn serialize_uses_lf_for_lf_majority_and_tied_input() {
+    let lf_majority = "{\n  \"name\": \"pkg\",\r\n  \"version\": \"1.0.0\",\n  \"private\": true\n}\n";
+    let tied = "{\r\n  \"name\": \"pkg\",\n  \"version\": \"1.0.0\",\r\n  \"private\": true\n}";
+    for raw in [lf_majority, tied] {
+      let file = file_from_raw(raw);
+      let result = serialise_file(&file, detect_formatting(raw));
+      assert!(!result.contains('\r'), "expected all LF for {raw:?}, got: {result:?}");
+      assert!(result.ends_with("}\n"), "expected a trailing LF, got: {result:?}");
+    }
+  }
+
+  /// Guard: no inner break to convert, only the trailing one.
+  #[test]
+  fn serialize_empty_object_is_one_line_plus_the_detected_newline() {
+    for newline in ["\r\n", "\n"] {
+      let raw = format!("{{}}{newline}");
+      let file = file_from_raw(&raw);
+      assert_eq!(serialise_file(&file, detect_formatting(&raw)), raw);
+    }
+  }
+
+  #[test]
+  fn serialize_keeps_newlines_inside_string_values_escaped() {
+    let raw = nested_json_raw("\r\n");
+    let mut file = file_from_raw(&raw);
+    file.contents["description"] = json!("a\r\nb\nc\rd");
+    let result = serialise_file(&file, detect_formatting(&raw));
+    assert_eq!(
+      serde_json::from_str::<Value>(&result).unwrap(),
+      file.contents,
+      "value must round-trip"
+    );
+    assert_all_breaks_are_crlf(&result, 11);
+  }
+
+  #[test]
+  fn serialize_applies_an_indent_override_with_crlf() {
+    let raw = nested_json_raw("\r\n");
+    let file = file_from_raw(&raw);
+    let mut fmt = detect_formatting(&raw);
+    fmt.indent = "    ".to_string();
     let result = serialise_file(&file, fmt);
     assert!(
-      result.ends_with("\r\n"),
-      "expected trailing CRLF, got bytes: {:?}",
-      result.as_bytes().iter().rev().take(4).collect::<Vec<_>>()
+      result.contains("\r\n    \"name\""),
+      "expected the 4-space override, got: {result:?}"
     );
+    assert_all_breaks_are_crlf(&result, 10);
   }
 
   #[test]
@@ -1072,4 +1277,93 @@ mod disk_ops {
     let m_pos = result.find("\"m\"").unwrap();
     assert!(z_pos < a_pos && a_pos < m_pos, "key order not preserved, got:\n{result}");
   }
+}
+
+#[test]
+fn write_dirty_writes_only_dirty_files_and_resets_flags() {
+  let io = MockDiskIo::new();
+  let mut clean = json_file_from_value(json!({ "name": "clean" }));
+  clean.filepath = io.root().join("clean/package.json");
+  let mut dirty = json_file_from_value(json!({ "name": "dirty" }));
+  dirty.filepath = io.root().join("dirty/package.json");
+  dirty.dirty = true;
+  let mut yaml = empty_yaml_file(io.root().join("pnpm-workspace.yaml"));
+  insert_catalog_definition(&mut yaml, "default", "react", &Specifier::new("^18.0.0"));
+  let mut disk = Disk {
+    cwd: PathBuf::from("/test"),
+    lerna_json: None,
+    package_json_files: vec![clean, dirty],
+    package_json_root_idx: None,
+    package_manager: None,
+    pnpm_workspace: Some(yaml),
+  };
+  disk.write_dirty(&io, None).expect("write must succeed");
+  assert!(
+    io.written_text(&disk.package_json_files[0].filepath).is_none(),
+    "clean file not written"
+  );
+  assert!(
+    io.written_text(&disk.package_json_files[1].filepath).is_some(),
+    "dirty file written"
+  );
+  let yaml = disk.pnpm_workspace.as_ref().unwrap();
+  assert!(io.written_text(&yaml.filepath).is_some(), "dirty yaml written");
+  assert!(!disk.package_json_files[1].dirty && !yaml.dirty, "dirty flags reset");
+}
+
+#[test]
+fn write_dirty_writes_every_file_it_can_and_names_each_which_failed() {
+  let mut io = MockDiskIo::new();
+  io.fail_write_at("b/package.json");
+  io.fail_write_at("pnpm-workspace.yaml");
+  let dirty_package_json = |dir: &str| {
+    let mut file = json_file_from_value(json!({ "name": dir }));
+    file.filepath = io.root().join(dir).join("package.json");
+    file.dirty = true;
+    file
+  };
+  let mut yaml = empty_yaml_file(io.root().join("pnpm-workspace.yaml"));
+  insert_catalog_definition(&mut yaml, "default", "react", &Specifier::new("^18.0.0"));
+  let mut disk = Disk {
+    cwd: PathBuf::from("/test"),
+    lerna_json: None,
+    package_json_files: ["a", "b", "c"].map(dirty_package_json).into(),
+    package_json_root_idx: None,
+    package_manager: None,
+    pnpm_workspace: Some(yaml),
+  };
+  let err = disk
+    .write_dirty(&io, None)
+    .expect_err("a failed write must be an error")
+    .to_string();
+  let [a, b, c] = [0, 1, 2].map(|i| disk.package_json_files[i].filepath.clone());
+  let yaml_path = disk.pnpm_workspace.as_ref().unwrap().filepath.clone();
+  assert!(io.written_text(&a).is_some(), "file before the failure written");
+  assert!(io.written_text(&c).is_some(), "file after the failure written");
+  assert!(io.written_text(&b).is_none(), "failed file not written");
+  assert!(
+    err.contains(&b.display().to_string()),
+    "error must name the failed file, got: {err}"
+  );
+  assert!(
+    err.contains(&yaml_path.display().to_string()),
+    "error must name the failed yaml, got: {err}"
+  );
+  assert!(
+    !err.contains(&a.display().to_string()),
+    "error must not name a written file, got: {err}"
+  );
+  assert!(err.contains("permission denied"), "error must keep the cause, got: {err}");
+}
+
+#[test]
+fn write_json_file_keeps_crlf_on_every_line_of_a_package_json() {
+  let io = MockDiskIo::new();
+  let path = io.root().join("crlf/package.json");
+  let mut file = crate::disk::parse_json_file(nested_json_raw("\r\n"), path.clone()).expect("fixture must parse");
+  set_prop(&mut file, "/dependencies/react", json!("18.0.0"));
+  crate::disk::write_json_file(&mut file, &io, None).expect("write must succeed");
+  let written = io.written_text(&path).expect("dirty file written");
+  assert!(written.contains("\"react\": \"18.0.0\""), "edit applied:\n{written:?}");
+  assert_all_breaks_are_crlf(&written, 10);
 }

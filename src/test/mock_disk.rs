@@ -15,6 +15,7 @@ pub struct MockDiskIo {
   root: PathBuf,
   files: HashMap<PathBuf, String>,
   writes: RefCell<HashMap<PathBuf, Vec<u8>>>,
+  fail_writes: HashSet<PathBuf>,
 }
 
 impl MockDiskIo {
@@ -23,6 +24,7 @@ impl MockDiskIo {
       root: std::env::current_dir().unwrap(),
       files: HashMap::new(),
       writes: RefCell::new(HashMap::new()),
+      fail_writes: HashSet::new(),
     }
   }
 
@@ -55,6 +57,17 @@ impl MockDiskIo {
       .borrow()
       .get(path)
       .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+  }
+
+  pub fn fail_write_at(&mut self, relative_path: &str) {
+    self.fail_writes.insert(self.root.join(relative_path));
+  }
+
+  fn write_error(&self, filepath: &Path) -> Option<DiskIoError> {
+    self
+      .fail_writes
+      .contains(filepath)
+      .then(|| DiskIoError::FileWrite(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied")))
   }
 
   fn has_children(&self, dir: &Path) -> bool {
@@ -151,18 +164,18 @@ impl DiskIo for MockDiskIo {
   }
 
   fn write_json_file<V: serde::ser::Serialize>(&self, file: &File<V>) -> Result<(), DiskIoError> {
-    let buffer: Vec<u8> = Vec::new();
-    let indent = file.formatting.indent.replace("\\t", "\t");
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
-    let mut serializer = serde_json::ser::Serializer::with_formatter(buffer, formatter);
-    file.contents.serialize(&mut serializer).map_err(DiskIoError::JsonSerialize)?;
-    let mut bytes = serializer.into_inner();
-    bytes.extend(file.formatting.newline.as_bytes());
+    if let Some(error) = self.write_error(&file.filepath) {
+      return Err(error);
+    }
+    let bytes = crate::disk::get_pretty_json_bytes(file)?;
     self.record_write(&file.filepath, bytes);
     Ok(())
   }
 
   fn write_yaml_file(&self, file: &YamlFile) -> Result<(), DiskIoError> {
+    if let Some(error) = self.write_error(&file.filepath) {
+      return Err(error);
+    }
     let bytes = crate::disk::render_yaml_bytes(file)?;
     self.record_write(&file.filepath, bytes);
     Ok(())

@@ -1,6 +1,6 @@
 use {
   crate::{context::ContextError, disk::DiskIoError, rcfile::from_disk::RcfileError},
-  std::fmt,
+  std::{fmt, path::PathBuf},
   thiserror::Error,
 };
 
@@ -42,6 +42,29 @@ pub enum UnsupportedConfigError {
   InvalidSource { value: String },
   #[error("Config property '{path}' is not recognised")]
   UnrecognisedProperty { path: String },
+}
+
+#[derive(Debug, Error)]
+#[error("Failed to write {path}:\n\n{error}")]
+pub struct WriteError {
+  pub path: PathBuf,
+  #[source]
+  pub error: DiskIoError,
+}
+
+#[derive(Debug, Error)]
+pub struct WriteErrors(pub Vec<WriteError>);
+
+impl fmt::Display for WriteErrors {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    for (i, e) in self.0.iter().enumerate() {
+      if i > 0 {
+        writeln!(f)?;
+      }
+      write!(f, "{e}")?;
+    }
+    Ok(())
+  }
 }
 
 #[derive(Debug, Error)]
