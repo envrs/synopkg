@@ -195,25 +195,32 @@ impl SameMinorGroup {
           instance.mark_valid(ValidInstance::SatisfiesSameMinorGroup, actual_specifier);
         } else {
           debug!("{L7}instance does not match preferred range");
-          instance.mark_fixable(
-            FixableInstance::SemverRangeMismatch,
-            &instance.get_specifier_with_preferred_semver_range().unwrap(),
-          );
+          if let Some(corrected) = instance.get_specifier_with_preferred_semver_range() {
+            instance.mark_fixable(FixableInstance::SemverRangeMismatch, &corrected);
+          } else {
+            debug!("{L7}its specifier cannot take a range");
+            instance.mark_valid(ValidInstance::SatisfiesSameMinorGroup, actual_specifier);
+          }
         }
       } else {
         debug!("{L6}preferred range is unsafe ({preferred_range:?})");
+        let patch_specifier = actual_specifier.with_range(&SemverRange::Patch);
         if instance.matches_preferred_semver_range() {
           debug!("{L7}instance matches preferred (unsafe) range");
-          instance.mark_fixable(
-            FixableInstance::SameMinorOverridesSemverRange,
-            &actual_specifier.with_range(&SemverRange::Patch).unwrap(),
-          );
+          if let Some(corrected) = patch_specifier {
+            instance.mark_fixable(FixableInstance::SameMinorOverridesSemverRange, &corrected);
+          } else {
+            debug!("{L7}its specifier cannot take a range");
+            instance.mark_valid(ValidInstance::SatisfiesSameMinorGroup, actual_specifier);
+          }
         } else {
           debug!("{L7}instance does not match preferred (unsafe) range");
-          instance.mark_fixable(
-            FixableInstance::SameMinorOverridesSemverRangeMismatch,
-            &actual_specifier.with_range(&SemverRange::Patch).unwrap(),
-          );
+          if let Some(corrected) = patch_specifier {
+            instance.mark_fixable(FixableInstance::SameMinorOverridesSemverRangeMismatch, &corrected);
+          } else {
+            debug!("{L7}its specifier cannot take a range");
+            instance.mark_valid(ValidInstance::SatisfiesSameMinorGroup, actual_specifier);
+          }
         }
       }
     } else {
