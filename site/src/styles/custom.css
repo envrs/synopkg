@@ -14,26 +14,23 @@
   font-display: swap;
 }
 
-/* Dark mode (default) */
+/* Dark mode (default): quiet surfaces, sharp borders, and a restrained brand accent. */
 :root {
-  /* Accent colors (green theme) */
-  --sl-color-accent-low: #0a2a08;
-  --sl-color-accent: #3fb93f;
-  --sl-color-accent-high: #8edb8e;
+  --sl-color-accent-low: #102713;
+  --sl-color-accent: #46c45a;
+  --sl-color-accent-high: #a0e6a8;
 
-  /* Background colors */
-  --sl-color-bg-sidebar: transparent;
-  --sl-color-bg-nav: var(--sl-color-black);
+  --sl-color-bg-sidebar: #09090b;
+  --sl-color-bg-nav: #09090b;
 
-  /* Gray scale */
-  --sl-color-white: #f4f4f7;
-  --sl-color-gray-1: #e2e2e8;
-  --sl-color-gray-2: #a8a8b3;
+  --sl-color-white: #fafafa;
+  --sl-color-gray-1: #ededee;
+  --sl-color-gray-2: #a1a1aa;
   --sl-color-gray-3: #71717a;
-  --sl-color-gray-4: #4a4a52;
+  --sl-color-gray-4: #52525b;
   --sl-color-gray-5: #27272a;
-  --sl-color-gray-6: #131316;
-  --sl-color-black: #0e0e10;
+  --sl-color-gray-6: #111113;
+  --sl-color-black: #09090b;
 
   /* Typography */
   --sl-font: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -76,6 +73,111 @@
 /* Inter character variants */
 body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme="light"] {
+  --sl-color-bg-sidebar: #fafafa;
+  --sl-color-bg-nav: #ffffff;
+  --sl-color-accent-low: #e9f8eb;
+  --sl-color-accent: #198b32;
+  --sl-color-accent-high: #126524;
+}
+
+:where(.header, .sidebar-pane, .right-sidebar, .main-pane) {
+  border-color: var(--sl-color-gray-5);
+}
+
+.header {
+  border-bottom: 1px solid var(--sl-color-gray-5);
+  box-shadow: none;
+  backdrop-filter: blur(16px);
+}
+
+.sidebar-pane {
+  border-inline-end: 1px solid var(--sl-color-gray-5);
+}
+
+.right-sidebar {
+  border-inline-start: 1px solid var(--sl-color-gray-5);
+}
+
+.sidebar-content {
+  padding-inline: 1rem;
+}
+
+.sidebar-content a {
+  border-radius: 0.35rem;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.sidebar-content a:hover {
+  background: color-mix(in srgb, var(--sl-color-gray-5) 52%, transparent);
+  color: var(--sl-color-white);
+}
+
+.sidebar-content a[aria-current="page"] {
+  background: color-mix(in srgb, var(--sl-color-accent) 11%, transparent);
+  color: var(--sl-color-accent-high);
+  font-weight: 550;
+}
+
+.sl-markdown-content {
+  --sl-content-width: 48rem;
+}
+
+.sl-markdown-content :is(h2, h3, h4) {
+  scroll-margin-top: 6rem;
+}
+
+.sl-markdown-content :is(p, li) {
+  color: var(--sl-color-gray-1);
+}
+
+.sl-markdown-content a:not([class]) {
+  text-decoration-color: color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
+  text-underline-offset: 0.2em;
+  transition: color 140ms ease;
+}
+
+.sl-markdown-content a:not([class]):hover {
+  color: var(--sl-color-accent-high);
+}
+
+.sl-markdown-content :is(pre, .expressive-code) {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.5rem;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 12%);
+}
+
+.sl-markdown-content :not(pre) > code {
+  border: 1px solid var(--sl-color-gray-5);
+  border-radius: 0.3rem;
+  background: color-mix(in srgb, var(--sl-color-gray-6) 78%, var(--sl-color-gray-5));
+  padding: 0.12em 0.35em;
+}
+
+starlight-toc nav a:hover {
+  color: var(--sl-color-white);
+}
+
+:focus-visible {
+  outline: 2px solid var(--sl-color-accent);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 
 /* Headings: Inter Display font family */
