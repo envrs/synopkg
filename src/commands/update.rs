@@ -226,12 +226,11 @@ pub fn run<D: DiskIo>(mut ctx: Context, registry_updates: RegistryUpdates, io: &
 
   if !ctx.config.cli.dry_run {
     let indent = ctx.config.rcfile.indent.as_deref();
-    let fallback = ctx.disk.formatting_fallback();
     for file in ctx.disk.package_json_files.iter_mut() {
-      write_json_file(file, io, indent, &fallback)?;
+      write_json_file(file, io, indent)?;
     }
     if let Some(yaml) = ctx.disk.pnpm_workspace.as_mut() {
-      write_yaml_file(yaml, io, indent, &fallback)?;
+      write_yaml_file(yaml, io, indent)?;
     }
   }
 
