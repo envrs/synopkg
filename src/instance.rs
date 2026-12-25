@@ -18,6 +18,9 @@ mod instance_state_test;
 #[cfg(test)]
 mod instance_test;
 #[cfg(test)]
+#[path = "instance/link_test.rs"]
+mod link_test;
+#[cfg(test)]
 mod source_idx_test;
 
 use {

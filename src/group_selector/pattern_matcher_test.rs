@@ -115,3 +115,23 @@ fn is_match_handles_empty_strings() {
   let suffix = PatternMatcher::from_pattern("**-loader");
   assert!(!suffix.is_match(""));
 }
+
+#[test]
+fn try_from_pattern_returns_invalid_glob_errors() {
+  assert!(PatternMatcher::try_from_pattern("react[").is_err());
+}
+
+#[test]
+fn debug_formats_each_matcher_variant() {
+  let cases = [
+    (PatternMatcher::from_pattern("react"), "Exact(\"react\")"),
+    (PatternMatcher::from_pattern("@scope/**"), "Prefix(\"@scope/\")"),
+    (PatternMatcher::from_pattern("**-loader"), "Suffix(\"-loader\")"),
+    (PatternMatcher::from_pattern("**/zoo"), "PathSuffix(\"zoo\")"),
+    (PatternMatcher::from_pattern("react?"), "Glob(...)"),
+  ];
+
+  for (matcher, expected) in cases {
+    assert_eq!(format!("{matcher:?}"), expected);
+  }
+}

@@ -35,3 +35,7 @@ impl Exact {
     }
   }
 }
+
+#[cfg(test)]
+#[path = "exact_test.rs"]
+mod exact_test;

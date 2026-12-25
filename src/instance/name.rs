@@ -62,3 +62,30 @@ impl PartialEq<String> for Name {
     *self.0 == **other
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::Name;
+
+  #[test]
+  fn conversions_comparisons_and_formatting_use_the_held_text() {
+    let borrowed: Name = "@scope/package".into();
+    let owned: Name = String::from("@scope/package").into();
+
+    assert_eq!(borrowed.as_str(), "@scope/package");
+    assert_eq!(&*borrowed, "@scope/package");
+    assert_eq!(borrowed, "@scope/package");
+    assert_eq!(borrowed, String::from("@scope/package"));
+    assert_eq!(borrowed, owned);
+    assert_eq!(format!("{borrowed}"), "@scope/package");
+    assert_eq!(format!("{borrowed:?}"), "\"@scope/package\"");
+  }
+
+  #[test]
+  fn cloning_a_name_shares_its_text() {
+    let name: Name = "react".into();
+    let cloned = name.clone();
+
+    assert!(std::rc::Rc::ptr_eq(&name.0, &cloned.0));
+  }
+}
