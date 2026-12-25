@@ -1,7 +1,11 @@
 use {
-  crate::{dependency::Strategy, instance::Instance, specifier::Specifier},
+  crate::{
+    dependency::Strategy,
+    errors::{WriteError, WriteErrors},
+    instance::Instance,
+    specifier::Specifier,
+  },
   detect_indent::detect_indent,
-  detect_newline_style::LineEnding,
   serde_json::Value as JsonValue,
   std::{
     fs,
@@ -31,13 +35,10 @@ pub struct YamlFile {
   pub dirty: bool,
 }
 
+#[cfg(test)]
 impl YamlFile {
   pub fn is_dirty(&self) -> bool {
     self.dirty
-  }
-
-  pub fn mark_dirty(&mut self) {
-    self.dirty = true;
   }
 }
 
@@ -114,6 +115,7 @@ pub struct File<T> {
   pub dirty: bool,
 }
 
+#[cfg(test)]
 impl<T> File<T> {
   pub fn is_dirty(&self) -> bool {
     self.dirty
@@ -146,11 +148,18 @@ impl Default for DetectedFormatting {
 pub fn detect_formatting(raw: &str) -> DetectedFormatting {
   let indent = detect_indent(raw).indent().to_string();
   let indent = if indent.is_empty() { "  ".to_string() } else { indent };
-  let newline = match LineEnding::find_or_use_lf(raw) {
-    LineEnding::CRLF => "\r\n".to_string(),
-    LineEnding::CR => "\r".to_string(),
-    LineEnding::LF => "\n".to_string(),
-  };
+  // Strict plurality of CRLF, LF and CR; ties and empty input fall back to LF.
+  let crlf = raw.matches("\r\n").count();
+  let lf = raw.matches('\n').count() - crlf;
+  let cr = raw.matches('\r').count() - crlf;
+  let newline = if crlf > lf && crlf > cr {
+    "\r\n"
+  } else if cr > lf && cr > crlf {
+    "\r"
+  } else {
+    "\n"
+  }
+  .to_string();
   DetectedFormatting { indent, newline }
 }
 
@@ -167,7 +176,7 @@ pub struct Disk {
 }
 
 impl Disk {
-  pub fn from_workspace<T: DiskIo>(io: &T, directory: &Path) -> Self {
+  pub fn from_workspace<T: DiskIo>(io: &T, directory: &Path) -> Result<Self, DiskIoError> {
     let lerna_json = io.read_json_file(&directory.join("lerna.json"));
     let package_json_root_file = io.read_json_file(&directory.join("package.json"));
     let package_manager = if io.path_exists(&directory.join("pnpm-lock.yaml")) || io.path_exists(&directory.join("pnpm-workspace.yaml")) {
@@ -182,7 +191,7 @@ impl Disk {
       Some(PackageManager::Unknown)
     };
     let pnpm_workspace = if let Some(PackageManager::Pnpm) = package_manager {
-      io.read_yaml_file(&directory.join("pnpm-workspace.yaml"))
+      io.read_yaml_file(&directory.join("pnpm-workspace.yaml")).transpose()?
     } else {
       None
     };
@@ -194,14 +203,14 @@ impl Disk {
       package_json_files.push(root_file);
     }
 
-    Self {
+    Ok(Self {
       cwd: directory.to_path_buf(),
       lerna_json: lerna_json.and_then(Result::ok),
       package_json_files,
       package_json_root_idx,
       package_manager,
-      pnpm_workspace: pnpm_workspace.and_then(Result::ok),
-    }
+      pnpm_workspace,
+    })
   }
 
   /// Borrow the root package.json if one was loaded.
@@ -209,10 +218,24 @@ impl Disk {
     self.package_json_root_idx.and_then(|i| self.package_json_files.get(i))
   }
 
-  /// Default formatting fallback used when a file's own formatting is empty.
-  /// Prefers the root pkg.json's formatting; falls back to defaults.
-  pub fn formatting_fallback(&self) -> DetectedFormatting {
-    self.package_json_root().map(|f| f.formatting.clone()).unwrap_or_default()
+  /// Write every dirty package.json and the pnpm workspace yaml, if any.
+  /// A failed write does not stop the others; `Err` lists every file which
+  /// could not be written.
+  pub fn write_dirty<D: DiskIo>(&mut self, io: &D, indent: Option<&str>) -> Result<(), WriteErrors> {
+    let json_errors = self.package_json_files.iter_mut().filter_map(|file| {
+      write_json_file(file, io, indent).err().map(|error| WriteError {
+        path: file.filepath.clone(),
+        error,
+      })
+    });
+    let yaml_errors = self.pnpm_workspace.iter_mut().filter_map(|yaml| {
+      write_yaml_file(yaml, io, indent).err().map(|error| WriteError {
+        path: yaml.filepath.clone(),
+        error,
+      })
+    });
+    let errors: Vec<WriteError> = json_errors.chain(yaml_errors).collect();
+    if errors.is_empty() { Ok(()) } else { Err(WriteErrors(errors)) }
   }
 
   /// Read every package.json named in `paths`. Skips a path that equals the
@@ -259,7 +282,7 @@ pub fn parse_json_file(raw: String, filepath: PathBuf) -> Option<File<serde_json
   }
 }
 
-/// Abstract directory entry returned by DiskIo::read_dir
+/// Abstract directory entry returned by `DiskIo::read_dir`.
 pub struct DiskDirEntry {
   path: PathBuf,
   is_dir: bool,
@@ -357,8 +380,7 @@ impl DiskIo for LiveDiskIo {
   }
 
   fn read_dir(&self, path: &Path) -> Result<Vec<DiskDirEntry>, std::io::Error> {
-    let entries = fs::read_dir(path)?;
-    Ok(
+    fs::read_dir(path).map(|entries| {
       entries
         .flatten()
         .map(|entry| {
@@ -366,8 +388,8 @@ impl DiskIo for LiveDiskIo {
           let is_dir = path.is_dir();
           DiskDirEntry::new(path, is_dir)
         })
-        .collect(),
-    )
+        .collect()
+    })
   }
 
   fn read_bytes(&self, filepath: &Path) -> Option<Result<Vec<u8>, DiskIoError>> {
@@ -488,9 +510,10 @@ pub(crate) fn get_pretty_json_bytes<V: serde::ser::Serialize>(file: &File<V>) ->
   let formatter = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
   let mut serializer = serde_json::ser::Serializer::with_formatter(buffer, formatter);
   file.contents.serialize(&mut serializer).map_err(DiskIoError::JsonSerialize)?;
-  let mut bytes = serializer.into_inner();
-  bytes.extend(file.formatting.newline.as_bytes());
-  Ok(bytes)
+  // serde escapes LF/CR inside string values and emits valid UTF-8, so every \n below is a real line break and the lossy decode is
+  // identity.
+  let json = format!("{}\n", String::from_utf8_lossy(&serializer.into_inner()));
+  Ok(normalise_newlines(&json, &file.formatting.newline).into_bytes())
 }
 
 /// Render a `YamlFile` to bytes for writing.
@@ -512,10 +535,9 @@ pub(crate) fn get_pretty_json_bytes<V: serde::ser::Serialize>(file: &File<V>) ->
 /// instead of silently degrading.
 pub fn render_yaml_bytes(file: &YamlFile) -> Result<Vec<u8>, DiskIoError> {
   if file.raw.is_empty() || file.patches.is_empty() {
-    let yaml = yaml_serde::to_string(&file.contents).map_err(DiskIoError::YamlSerialize)?;
-    let mut bytes = yaml.into_bytes();
-    bytes.extend(file.formatting.newline.as_bytes());
-    return Ok(bytes);
+    return yaml_serde::to_string(&file.contents)
+      .map_err(DiskIoError::YamlSerialize)
+      .map(|yaml| normalise_newlines(&yaml, &file.formatting.newline).into_bytes());
   }
   let mut document = yamlpath::Document::new(file.raw.clone()).map_err(DiskIoError::YamlPatchParse)?;
   for patch in file.patches.iter().map(pending_op_to_patch) {
@@ -526,7 +548,17 @@ pub fn render_yaml_bytes(file: &YamlFile) -> Result<Vec<u8>, DiskIoError> {
       Err(err) => return Err(DiskIoError::YamlPatchApply(err)),
     }
   }
-  Ok(document.source().as_bytes().to_vec())
+  Ok(normalise_newlines(document.source(), &file.formatting.newline).into_bytes())
+}
+
+/// Rewrite every line break in `text` to `newline`. A no-op for LF files;
+/// for a CRLF file existing `\r\n` lines are unchanged and bare `\n` lines
+/// (e.g. yamlpatch-added lines) become `\r\n`.
+fn normalise_newlines(text: &str, newline: &str) -> String {
+  match newline {
+    "\n" => text.to_string(),
+    _ => text.replace("\r\n", "\n").replace('\n', newline),
+  }
 }
 
 /// Convert a synopkg-side `PendingYamlOp` into a `yamlpatch::Patch`
@@ -573,6 +605,7 @@ fn yaml_quote_key(key: &str) -> String {
 /// the yaml fails to parse; the error is logged. The original `raw`
 /// text is stored on the returned `YamlFile` so writes can preserve
 /// formatting via `yamlpatch`.
+#[cfg(test)]
 pub fn parse_yaml_file(raw: String, filepath: PathBuf) -> Option<YamlFile> {
   match parse_yaml_file_strict(raw, filepath.clone()) {
     Ok(file) => Some(file),
@@ -624,14 +657,9 @@ pub fn package_name(file: &File<JsonValue>) -> &str {
 }
 
 /// Does a property exist at the given JSON pointer?
+#[cfg(test)]
 pub fn has_prop(file: &File<JsonValue>, pointer: &str) -> bool {
   file.contents.pointer(pointer).is_some()
-}
-
-/// Read the JSON value at the given pointer (cloned, so callers don't hold
-/// a borrow on the file).
-pub fn get_prop(file: &File<JsonValue>, pointer: &str) -> Option<JsonValue> {
-  file.contents.pointer(pointer).cloned()
 }
 
 /// Deeply set a property in the parsed JSON. Marks the file dirty only when
@@ -851,58 +879,51 @@ fn build_insert_patch(file: &YamlFile, segments: &[String], dep_name: &str, next
 /// the dep first, then any parent that became empty as a result. This
 /// keeps the `yamlpatch` replay aligned with the in-memory state.
 pub fn remove_catalog_definition(file: &mut YamlFile, catalog_name: &str, dep_name: &str) -> bool {
-  let key_dep = YamlValue::String(dep_name.to_string());
-  let key_name = YamlValue::String(catalog_name.to_string());
+  remove_from_block(file, &YamlTarget::catalog(catalog_name).segments(), dep_name)
+}
+
+/// Remove `dep_name` from the mapping at `segments`, pruning every ancestor
+/// mapping left empty (never the root). Returns `true` when anything was
+/// removed.
+fn remove_from_block(file: &mut YamlFile, segments: &[String], dep_name: &str) -> bool {
+  let root = file.contents.as_mapping();
+  if !descend_to_block(root, segments).is_some_and(|block| block.contains_key(dep_name)) {
+    return false;
+  }
+  let mut path = segments.to_vec();
+  path.push(dep_name.to_string());
+  let mut cut = path.len();
+  while cut > 1 && descend_to_block(root, &path[..cut - 1]).is_some_and(|block| block.len() == 1) {
+    cut -= 1;
+  }
   let YamlValue::Mapping(ref mut root) = file.contents else {
     return false;
   };
-  let mut new_patches: Vec<PendingYamlOp> = Vec::new();
-  let removed = if catalog_name == "default" {
-    let block = root.get_mut("catalog").and_then(|v| v.as_mapping_mut());
-    let Some(block) = block else { return false };
-    let removed = block.remove(&key_dep).is_some();
-    if removed {
-      new_patches.push(PendingYamlOp::Remove {
-        segments: vec!["catalog".to_string(), dep_name.to_string()],
-      });
-    }
-    if removed && block.is_empty() {
-      root.remove("catalog");
-      new_patches.push(PendingYamlOp::Remove {
-        segments: vec!["catalog".to_string()],
-      });
-    }
-    removed
-  } else {
-    let catalogs = root.get_mut("catalogs").and_then(|v| v.as_mapping_mut());
-    let Some(catalogs) = catalogs else { return false };
-    let block = catalogs.get_mut(&key_name).and_then(|v| v.as_mapping_mut());
-    let Some(block) = block else { return false };
-    let removed = block.remove(&key_dep).is_some();
-    if removed {
-      new_patches.push(PendingYamlOp::Remove {
-        segments: vec!["catalogs".to_string(), catalog_name.to_string(), dep_name.to_string()],
-      });
-    }
-    if removed && block.is_empty() {
-      catalogs.remove(&key_name);
-      new_patches.push(PendingYamlOp::Remove {
-        segments: vec!["catalogs".to_string(), catalog_name.to_string()],
-      });
-    }
-    if catalogs.is_empty() {
-      root.remove("catalogs");
-      new_patches.push(PendingYamlOp::Remove {
-        segments: vec!["catalogs".to_string()],
-      });
-    }
-    removed
-  };
-  if removed {
-    file.patches.extend(new_patches);
-    file.dirty = true;
+  if let Some(parent) = path[..cut - 1]
+    .iter()
+    .try_fold(root, |node, seg| node.get_mut(seg).and_then(|value| value.as_mapping_mut()))
+  {
+    parent.remove(&path[cut - 1]);
   }
-  removed
+  file.patches.extend((cut..=path.len()).rev().map(|n| PendingYamlOp::Remove {
+    segments: path[..n].to_vec(),
+  }));
+  file.dirty = true;
+  true
+}
+
+/// Remove a banned instance from the yaml: catalog instances from their
+/// catalog block, `versionsByName` instances (pnpm `overrides`) from the block
+/// at the dep type's `path`.
+pub fn remove_instance_yaml(file: &mut YamlFile, instance: &Instance) {
+  let dep_name = &instance.descriptor.name;
+  let dep_type = &instance.descriptor.dependency_type;
+  if let Some(catalog_name) = instance.catalog_name() {
+    remove_catalog_definition(file, catalog_name, dep_name);
+  } else if matches!(dep_type.strategy, Strategy::VersionsByName) {
+    let segments: Vec<String> = dep_type.path.trim_start_matches('/').split('/').map(str::to_string).collect();
+    remove_from_block(file, &segments, dep_name);
+  }
 }
 
 /// Apply a consumer instance's `expected_specifier` to the yaml. Catalog
@@ -930,12 +951,7 @@ pub fn copy_expected_specifier_yaml(file: &mut YamlFile, instance: &Instance) {
 
 /// Persist a JSON file when dirty. Returns `Ok(true)` on actual write,
 /// `Ok(false)` when no-op. Resets `dirty = false` post-write.
-pub fn write_json_file<D: DiskIo>(
-  file: &mut File<JsonValue>,
-  io: &D,
-  indent_override: Option<&str>,
-  formatting_fallback: &DetectedFormatting,
-) -> Result<bool, DiskIoError> {
+pub fn write_json_file<D: DiskIo>(file: &mut File<JsonValue>, io: &D, indent_override: Option<&str>) -> Result<bool, DiskIoError> {
   if !file.dirty {
     return Ok(false);
   }
@@ -944,7 +960,6 @@ pub fn write_json_file<D: DiskIo>(
       indent: indent.to_string(),
       newline: file.formatting.newline.clone(),
     },
-    None if file.formatting.indent.is_empty() => formatting_fallback.clone(),
     None => file.formatting.clone(),
   };
   let snapshot = File {
@@ -965,12 +980,7 @@ pub fn write_json_file<D: DiskIo>(
 /// when the file is being serialised fresh because there's no original
 /// text to preserve. For existing files the on-disk indent is kept by
 /// `yamlpatch`.
-pub fn write_yaml_file<D: DiskIo>(
-  file: &mut YamlFile,
-  io: &D,
-  indent_override: Option<&str>,
-  formatting_fallback: &DetectedFormatting,
-) -> Result<bool, DiskIoError> {
+pub fn write_yaml_file<D: DiskIo>(file: &mut YamlFile, io: &D, indent_override: Option<&str>) -> Result<bool, DiskIoError> {
   if !file.dirty {
     return Ok(false);
   }
@@ -980,7 +990,6 @@ pub fn write_yaml_file<D: DiskIo>(
         indent: indent.to_string(),
         newline: file.formatting.newline.clone(),
       },
-      None if file.formatting.indent.is_empty() => formatting_fallback.clone(),
       None => file.formatting.clone(),
     };
     file.formatting = effective_formatting;
