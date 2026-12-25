@@ -67,5 +67,5 @@ jobs:
         shell: bash
         run: |
           corepack enable
-          pnpm install --frozen-lockfile --filter syncpack --ignore-scripts
+          pnpm install --frozen-lockfile --filter synopkg --ignore-scripts
           just --dotenv-filename .env.linux-x64-glibc create-npm-root-package

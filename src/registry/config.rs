@@ -1,0 +1,430 @@
+mod bunfig;
+#[cfg(test)]
+#[path = "config_test.rs"]
+mod config_test;
+mod load;
+mod npmrc;
+mod pnpm;
+mod yarnrc;
+
+use {
+  crate::{
+    disk::{DiskIo, DiskIoError, PackageManager, YarnFlavour},
+    env::Env,
+  },
+  base64::{Engine, engine::general_purpose::STANDARD},
+  percent_encoding::percent_decode_str,
+  reqwest::{
+    Url,
+    header::{HeaderValue, InvalidHeaderValue},
+  },
+  std::{
+    collections::BTreeMap,
+    fmt,
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+  },
+  thiserror::Error,
+};
+
+const NPM_REGISTRY: &str = "https://registry.npmjs.org/";
+const JSR_REGISTRY: &str = "https://npm.jsr.io/";
+// Yarn classic's built-in default, a public npm mirror it exports as `npm_config_registry` to scripts
+const YARN_REGISTRY: &str = "https://registry.yarnpkg.com/";
+
+/// Which registry each package is fetched from, and which credentials go with it
+#[derive(Debug)]
+pub struct RegistryConfig {
+  pub default: ScopeRoute,
+  /// Keyed by the scope with its `@`, such as `@acme`
+  pub scopes: BTreeMap<String, ScopeRoute>,
+  pub auth: Vec<AuthEntry>,
+  /// Whether unscoped names get credentials; Yarn Berry sends them only with `npmAlwaysAuth`
+  pub unscoped_auth: bool,
+  /// pnpm `tokenHelper` key prefixes, where the walk stops as synopkg never runs them
+  pub helper_keys: Vec<String>,
+  /// Credential key prefixes, each with its file, kept from an untrusted project file because they held a placeholder
+  pub withheld_keys: Vec<(String, String)>,
+  /// pnpm's key walk: `{directory}@scope/` keys first, and the keys again without the port
+  pub pnpm_keys: bool,
+  /// The package manager's release age settings as written, checked only once `update` knows the rcfile does not set them
+  pub raw_release_age: RawReleaseAge,
+}
+
+/// The release age and exclude lists a package manager's own files set, in that package manager's units
+#[derive(Debug, Default)]
+pub struct RawReleaseAge {
+  /// From the nearest file which sets it
+  pub age: Option<RawSetting<String>>,
+  /// Farthest file first, non-empty entries only; npm and Bun keep the nearest file's list, Yarn merges every file's
+  pub exclude: Vec<RawSetting<Vec<String>>>,
+}
+
+/// A value as written, or why it cannot be read, with the file and key which set it
+#[derive(Clone, Debug)]
+pub struct RawSetting<T> {
+  pub source: String,
+  pub key: String,
+  pub value: Result<T, String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Route {
+  Valid(Url),
+  Invalid { source: String, key: String },
+}
+
+#[derive(Debug)]
+pub struct ScopeRoute {
+  pub route: Route,
+  /// Auth tied to this route and its source, sent only to packages routed here
+  pub auth: Option<(Auth, String)>,
+}
+
+#[derive(Debug)]
+pub struct AuthEntry {
+  /// Such as `//host[:port]/path`
+  pub key: String,
+  pub rule: MatchRule,
+  pub auth: Auth,
+  /// Path of the file, or name of the env var, this entry came from
+  pub source: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum MatchRule {
+  /// npm, pnpm and Bun: the longest key which is a path prefix of the request url
+  Prefix,
+  /// Yarn `npmRegistries`: the registry url itself
+  Exact,
+}
+
+#[derive(Clone)]
+pub enum Auth {
+  Bearer(String),
+  /// base64 of `username:password`
+  Basic(String),
+}
+
+/// The auth to send and where it came from
+pub type SourcedAuth<'a> = (&'a Auth, &'a str);
+
+/// A config line that is read but never acted on; never holds a value
+#[derive(Debug)]
+pub struct ConfigWarning {
+  /// Path of the file, or name of the env var, the key came from
+  pub source: String,
+  pub key: String,
+  pub message: String,
+}
+
+/// An rc file exists but cannot be read or parsed
+#[derive(Debug, Error)]
+pub enum LoadError {
+  #[error("Failed to read {}\n\n{source}", .path.display())]
+  Read { path: PathBuf, source: DiskIoError },
+  #[error("Failed to parse {path}\n\n{reason}")]
+  Parse { path: String, reason: String },
+  #[error("Invalid {key} in {path}\n\n{reason}")]
+  InvalidValue { path: String, key: String, reason: String },
+}
+
+#[derive(Debug)]
+pub enum RequestError {
+  InvalidRoute {
+    source: String,
+    key: String,
+  },
+  UnsafeName,
+  /// Names where the credentials came from, never the host they were for
+  InsecureAuth {
+    source: String,
+  },
+  /// The credentials hold a character an `Authorization` header cannot carry
+  UnusableAuth {
+    source: String,
+  },
+}
+
+impl fmt::Debug for Auth {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Auth::Bearer(_) => f.write_str("Bearer([redacted])"),
+      Auth::Basic(_) => f.write_str("Basic([redacted])"),
+    }
+  }
+}
+
+impl Auth {
+  /// The `Authorization` header value; never log it
+  pub fn header_text(&self) -> String {
+    match self {
+      Auth::Bearer(token) => format!("Bearer {token}"),
+      Auth::Basic(encoded) => format!("Basic {encoded}"),
+    }
+  }
+
+  /// Sensitive, so neither its Debug output nor HTTP/2 header compression exposes the credentials
+  pub fn header_value(&self) -> Result<HeaderValue, InvalidHeaderValue> {
+    HeaderValue::from_bytes(self.header_text().as_bytes()).map(|mut value| {
+      value.set_sensitive(true);
+      value
+    })
+  }
+}
+
+impl Default for RegistryConfig {
+  fn default() -> Self {
+    RegistryConfig {
+      default: ScopeRoute {
+        route: Route::Valid(Url::parse(NPM_REGISTRY).expect("npm registry url is valid")),
+        auth: None,
+      },
+      scopes: BTreeMap::new(),
+      auth: vec![],
+      unscoped_auth: true,
+      helper_keys: vec![],
+      withheld_keys: vec![],
+      pnpm_keys: false,
+      raw_release_age: RawReleaseAge::default(),
+    }
+  }
+}
+
+impl Route {
+  /// Credentials in the url move into the returned auth, so the stored url never holds them
+  pub fn from_url_text(text: &str, source: &str, key: &str) -> (Route, Option<Auth>) {
+    Url::parse(text)
+      .ok()
+      .filter(|url| matches!(url.scheme(), "http" | "https"))
+      // the url parser reads `https:///npm/` as host `npm`
+      .filter(|_| !text.contains(":///"))
+      .and_then(|mut url| {
+        let auth = basic(&url);
+        url
+          .set_password(None)
+          .and_then(|()| url.set_username(""))
+          .ok()
+          .map(|()| (Route::Valid(url), auth))
+      })
+      .unwrap_or_else(|| {
+        let route = Route::Invalid {
+          source: source.to_string(),
+          key: key.to_string(),
+        };
+        (route, None)
+      })
+  }
+
+  fn url(&self) -> Result<Url, RequestError> {
+    match self {
+      Route::Valid(url) => Ok(url.clone()),
+      Route::Invalid { source, key } => Err(RequestError::InvalidRoute {
+        source: source.clone(),
+        key: key.clone(),
+      }),
+    }
+  }
+}
+
+impl ScopeRoute {
+  fn registry(&self) -> Result<(Url, Option<SourcedAuth<'_>>), RequestError> {
+    self
+      .route
+      .url()
+      .map(|url| (url, self.auth.as_ref().map(|(auth, source)| (auth, source.as_str()))))
+  }
+}
+
+impl RegistryConfig {
+  /// Reads the npm config, which Yarn classic also follows, Yarn Berry's `.yarnrc.yml` files, Bun's `bunfig.toml` and `.npmrc` files,
+  /// or pnpm's `.npmrc`, `auth.ini` and `config.yaml` files with the parsed `pnpm-workspace.yaml`
+  pub fn load(
+    io: &impl DiskIo,
+    env: &Env,
+    package_manager: PackageManager,
+    yarn_flavour: Option<YarnFlavour>,
+    cwd: &Path,
+    pnpm_workspace: Option<&yaml_serde::Value>,
+  ) -> Result<(RegistryConfig, Vec<ConfigWarning>), LoadError> {
+    load::load(io, env, package_manager, yarn_flavour, cwd, pnpm_workspace)
+  }
+
+  fn resolve(&self, name: &str) -> Result<Url, RequestError> {
+    self.registry(name).map(|(registry, _)| package_url(&registry, name))
+  }
+
+  /// Only answers for the url `resolve` gives `name`, so no token reaches another host or path
+  fn auth_for(&self, name: &str, url: &Url) -> Option<SourcedAuth<'_>> {
+    self
+      .registry(name)
+      .ok()
+      .filter(|(registry, _)| package_url(registry, name) == *url)
+      .and_then(|(registry, route_auth)| route_auth.or_else(|| self.url_auth(&registry, url, Some(name))))
+  }
+
+  pub fn request(&self, name: &str) -> Result<(Url, Option<SourcedAuth<'_>>), RequestError> {
+    self.request_sending(name, self.unscoped_auth || name.starts_with('@'))
+  }
+
+  /// The source of the credentials `request` keeps from the unscoped `name`, as Yarn does without `npmAlwaysAuth`
+  pub fn withheld_auth(&self, name: &str) -> Option<&str> {
+    let withheld = !self.unscoped_auth && !name.starts_with('@');
+    withheld
+      .then(|| self.request_sending(name, true).ok()?.1.map(|(_, source)| source))
+      .flatten()
+  }
+
+  /// The untrusted project file whose credentials for the url `name` resolves to were withheld for holding a placeholder
+  pub fn withheld_placeholder(&self, name: &str) -> Option<&str> {
+    self.resolve(name).ok().and_then(|url| {
+      let walk = self.key_walk(&url, Some(name));
+      self
+        .withheld_keys
+        .iter()
+        .find(|(key, _)| walk.contains(key))
+        .map(|(_, source)| source.as_str())
+    })
+  }
+
+  /// `request`, with the credentials of the route kept or dropped as `send_auth` says
+  fn request_sending(&self, name: &str, send_auth: bool) -> Result<(Url, Option<SourcedAuth<'_>>), RequestError> {
+    self.resolve(name).and_then(|url| {
+      let auth = self.auth_for(name, &url).filter(|_| send_auth);
+      match auth {
+        Some((_, source)) if url.scheme() != "https" && !is_localhost(&url) => Err(RequestError::InsecureAuth {
+          source: source.to_string(),
+        }),
+        Some((auth, source)) if auth.header_value().is_err() => Err(RequestError::UnusableAuth {
+          source: source.to_string(),
+        }),
+        _ => Ok((url, auth)),
+      }
+    })
+  }
+
+  /// The registry `name` routes to, and the auth tied to that route
+  fn registry(&self, name: &str) -> Result<(Url, Option<SourcedAuth<'_>>), RequestError> {
+    Some(name)
+      .filter(|name| is_safe_name(name))
+      .ok_or(RequestError::UnsafeName)
+      .and_then(|name| {
+        let scope = name.split_once('/').map(|(scope, _)| scope);
+        match scope.and_then(|scope| self.scopes.get(scope)) {
+          Some(scoped) => scoped.registry(),
+          // @jsr packages come from jsr whatever the default registry, unless a scope routes them
+          None if scope == Some("@jsr") => Ok((Url::parse(JSR_REGISTRY).expect("jsr registry url is valid"), None)),
+          None => self.default.registry(),
+        }
+      })
+  }
+
+  fn url_auth(&self, registry: &Url, url: &Url, name: Option<&str>) -> Option<SourcedAuth<'_>> {
+    registry_keys(registry)
+      .find_map(|key| self.auth.iter().find(|entry| entry.rule == MatchRule::Exact && entry.key == key))
+      .or_else(|| {
+        self
+          .key_walk(url, name)
+          .into_iter()
+          .take_while(|key| !self.helper_keys.contains(key))
+          .find_map(|candidate| {
+            self
+              .auth
+              .iter()
+              .find(|entry| entry.rule == MatchRule::Prefix && entry.key == candidate)
+          })
+      })
+      .map(|entry| (&entry.auth, entry.source.as_str()))
+  }
+
+  /// pnpm's `{directory}@scope/` keys for `name`, then npm's walk up the path of `url`, then pnpm's walk again on the host without its port
+  fn key_walk(&self, url: &Url, name: Option<&str>) -> Vec<String> {
+    let path = url.path();
+    let hosts = [
+      Some(host_port(url)),
+      self.pnpm_keys.then(|| url.host_str().unwrap_or_default().to_string()),
+    ];
+    let general: Vec<String> = hosts
+      .into_iter()
+      .flatten()
+      .flat_map(|host| parent_keys(&format!("//{host}{path}")).map(str::to_string).collect::<Vec<_>>())
+      .collect();
+    let scope = name
+      .filter(|_| self.pnpm_keys)
+      .and_then(|name| name.split_once('/'))
+      .map(|(scope, _)| scope);
+    let scoped = scope.into_iter().flat_map(|scope| {
+      general
+        .iter()
+        .filter(|key| key.ends_with('/'))
+        .map(move |directory| format!("{directory}{scope}/"))
+    });
+    scoped.chain(general.iter().cloned()).collect()
+  }
+}
+
+/// Url keeps userinfo percent-encoded; decode it as reqwest does, which drops any part that is not UTF-8
+fn basic(url: &Url) -> Option<Auth> {
+  let decode = |text: &str| percent_decode_str(text).decode_utf8().ok().map(String::from);
+  decode(url.username())
+    .map(|username| (username, url.password().and_then(decode)))
+    .filter(|(username, password)| !username.is_empty() || password.is_some())
+    .map(|(username, password)| {
+      let password = password.unwrap_or_default();
+      Auth::Basic(STANDARD.encode(format!("{username}:{password}")))
+    })
+}
+
+/// Yarn's `npmRegistries` keys for a registry, in lookup order: its url without one trailing slash, then that without its protocol
+fn registry_keys(registry: &Url) -> impl Iterator<Item = &str> {
+  let registry_key = trim_slash(registry.as_str());
+  let without_protocol = registry_key.strip_prefix(registry.scheme()).and_then(|rest| rest.strip_prefix(':'));
+  std::iter::once(registry_key).chain(without_protocol)
+}
+
+/// Yarn's registry keys drop one trailing slash
+fn trim_slash(text: &str) -> &str {
+  text.strip_suffix('/').unwrap_or(text)
+}
+
+/// Appended as path text, never with `Url::join`, which would let a name replace the host or leave the registry path
+/// a scope's `/` is sent as `%2f`, as npm does
+fn package_url(registry: &Url, name: &str) -> Url {
+  let mut url = registry.clone();
+  let base = trim_slash(registry.path());
+  url.set_path(&format!("{base}/{}", name.replace('/', "%2f")));
+  url
+}
+
+/// npm's walk: drop the last path segment or a trailing slash until only `//` is left
+fn parent_keys(key: &str) -> impl Iterator<Item = &str> {
+  std::iter::successors(Some(key), |&key| {
+    let parent = key.strip_suffix('/').unwrap_or_else(|| key.rfind('/').map_or("", |at| &key[..=at]));
+    (parent.len() > 2).then_some(parent)
+  })
+}
+
+/// npm's "valid for old packages" rules, which also rule out `.` and `..` path segments
+fn is_safe_name(name: &str) -> bool {
+  let url_friendly = |part: &str| !part.is_empty() && part.chars().all(|char| char.is_ascii_alphanumeric() || "-_.!~*'()".contains(char));
+  let reserved = ["node_modules", "favicon.ico"]
+    .iter()
+    .any(|reserved| name.eq_ignore_ascii_case(reserved));
+  let well_formed = match name.strip_prefix('@').and_then(|rest| rest.split_once('/')) {
+    Some((scope, package)) => url_friendly(scope) && url_friendly(package) && !package.starts_with('.'),
+    None => url_friendly(name),
+  };
+  !name.starts_with(['.', '_']) && !reserved && well_formed
+}
+
+/// `host[:port]`, so it never shows the url's userinfo, path or query
+pub(crate) fn host_port(url: &Url) -> String {
+  let port = url.port().map(|port| format!(":{port}")).unwrap_or_default();
+  format!("{}{port}", url.host_str().unwrap_or_default())
+}
+
+fn is_localhost(url: &Url) -> bool {
+  url
+    .host_str()
+    .is_some_and(|host| host == "localhost" || host == "[::1]" || host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback()))
+}

@@ -1,5 +1,6 @@
 use {
   crate::{
+    catalog_name::CatalogName,
     context::Context,
     disk::PackageManager,
     instance::{InstanceState, ValidInstance::*},
@@ -103,8 +104,7 @@ async fn instance_is_catalog_via_dep_type_flag() {
 }
 
 #[test]
-fn instance_catalog_name_via_parse() {
-  // catalog_name() returns &str derived from dep_type.name via parse_catalog_name.
+fn instance_catalog_name_from_dep_type() {
   let yaml = "catalogs:\n  react18:\n    react: ^18.0.0\n";
   let ctx = TestBuilder::new()
     .with_pnpm_catalogs(yaml)
@@ -115,9 +115,7 @@ fn instance_catalog_name_via_parse() {
     .iter()
     .find(|i| i.is_catalog_instance() && i.descriptor.name == "react")
     .expect("expected catalog react18 def");
-  // Compile-time gate: catalog_name returns Option<&str>, not Option<&String>
-  let name: Option<&str> = def.catalog_name();
-  assert_eq!(name, Some("react18"));
+  assert_eq!(def.catalog_name(), Some(&CatalogName::Named("react18".to_string())));
 }
 
 #[test]
@@ -157,6 +155,7 @@ fn context_sources_arena_owns_pkg_json_and_pnpm_yaml() {
     .map(|s| match s {
       Source::Package { .. } => "Package",
       Source::PnpmYaml => "PnpmYaml",
+      Source::YarnRc => "YarnRc",
     })
     .collect();
   assert_eq!(kinds, vec!["Package", "PnpmYaml"]);
@@ -251,6 +250,7 @@ async fn update_pnpm_catalog_def_writes_yaml() {
     updates_by_internal_name: std::collections::HashMap::new(),
     times_by_internal_name: std::collections::HashMap::new(),
     failed: vec![],
+    untimed_hosts: Default::default(),
   };
   let _ = update::run(ctx, registry, &disk, &tui);
 }

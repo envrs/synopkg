@@ -1,4 +1,4 @@
-import { rehypeHeadingIds } from '@astrojs/markdown-remark';
+import { rehypeHeadingIds, unified } from '@astrojs/markdown-remark';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import astroBrokenLinksChecker from 'astro-broken-links-checker';
@@ -10,12 +10,14 @@ import { tocSchemaMicrodata } from './remark-plugins/toc-schema-microdata.mjs';
 
 export default defineConfig({
   site: 'https://envrs.github.io/synopkg',
-  base: '/synopkg',
+  base: '/',
   output: 'static',
   markdown: {
-    smartypants: false,
-    rehypePlugins: [rehypeHeadingIds, headingAnchorLinks, [rehypeExternalLinks, { rel: ['nofollow', 'noopener'] }]],
-    remarkPlugins: [sectionWrapper, linkAliases],
+    processor: unified({
+      smartypants: false,
+      rehypePlugins: [rehypeHeadingIds, headingAnchorLinks, [rehypeExternalLinks, { rel: ['nofollow', 'noopener'] }]],
+      remarkPlugins: [sectionWrapper, linkAliases],
+    }),
   },
   integrations: [
     astroBrokenLinksChecker({
@@ -102,7 +104,6 @@ export default defineConfig({
         },
         {
           label: 'Update Groups',
-          badge: 'New',
           items: [{ autogenerate: { directory: 'update-groups' } }],
         },
         {
@@ -116,6 +117,7 @@ export default defineConfig({
             'config/indent',
             'config/max-concurrent-requests',
             'config/minimum-release-age',
+            'config/minimum-release-age-exclude',
             { label: 'semverGroups', link: '/semver-groups/' },
             'config/severity',
             'config/sort-az',
@@ -125,13 +127,19 @@ export default defineConfig({
             'config/source',
             'config/source-mode',
             'config/strict',
-            { label: 'updateGroups', link: '/update-groups/', badge: 'New' },
+            { label: 'updateGroups', link: '/update-groups/' },
+            { label: 'valueGroups', link: '/value-groups/', badge: 'New' },
             { label: 'versionGroups', link: '/version-groups/' },
           ],
         },
         {
           label: 'Reference',
-          items: ['dependency-types', 'glossary', 'specifier-types', { label: 'Status Codes', link: '/status/' }],
+          items: [
+            'dependency-types',
+            'glossary',
+            'specifier-types',
+            { label: 'Status Codes', link: '/status/', badge: 'Updated' },
+          ],
         },
       ],
       components: {

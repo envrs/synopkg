@@ -1,9 +1,9 @@
-#![allow(dead_code)]
-
 use {
   crate::{
     cli::Cli,
+    context::Context,
     disk::LiveDiskIo,
+    env::Env,
     errors::SynopkgError,
     registry::{
       cache::default_cache_filepath,
@@ -17,19 +17,31 @@ use {
   std::{process::exit, sync::Arc},
 };
 
-mod catalogs;
+mod catalog_name;
 #[cfg(test)]
-#[path = "catalogs_test.rs"]
-mod catalogs_test;
+#[path = "catalog_name_test.rs"]
+mod catalog_name_test;
+mod catalog_strategy;
+#[cfg(test)]
+#[path = "catalog_strategy_test.rs"]
+mod catalog_strategy_test;
 mod cli;
 mod commands;
 mod context;
 mod dependency;
 mod disk;
+mod env;
 mod errors;
 mod group_selector;
 mod instance;
+mod json_pointer;
 mod logger;
+mod npm_override_key;
+mod parallel;
+mod pnpm_override_key;
+#[cfg(test)]
+#[path = "pnpm_override_key_test.rs"]
+mod pnpm_override_key_test;
 mod rcfile;
 mod registry;
 mod source;
@@ -38,47 +50,83 @@ mod sources;
 #[cfg(test)]
 #[path = "test/test.rs"]
 mod test;
-pub use synopkg_specifier::{self as specifier, semver_range};
+mod yarn_resolution_key;
+#[cfg(test)]
+#[path = "yarn_resolution_key_test.rs"]
+mod yarn_resolution_key_test;
+pub use ::synopkg::specifier::{self, semver_range};
 mod synopkg;
 mod tui;
 mod version_group;
 mod visit_formatting;
 mod visit_packages;
 
-#[tokio::main]
-async fn main() {
-  let result = async {
-    logger::init();
-    let args: Vec<String> = std::env::args().collect();
-    let cli = Cli::parse(&args)?;
-    let io = Arc::new(LiveDiskIo::new());
-    let registry_client: Arc<dyn RegistryClient> = if cli.no_cache {
-      Arc::new(LiveRegistryClient::new())
-    } else {
-      Arc::new(CachedRegistryClient::new(
-        LiveRegistryClient::new(),
-        Arc::clone(&io),
-        default_cache_filepath(),
-      ))
-    };
-    let tui = LiveTui::new();
-    let (ctx, registry_updates) = synopkg::synopkg(cli, &*io, &registry_client).await?;
-    debug!("config: {:#?}", ctx.config);
-    synopkg::run(ctx, registry_updates, &*io, &tui)
+fn main() {
+  logger::init();
+  let args: Vec<String> = std::env::args().collect();
+  let cli = Cli::parse(&args);
+  let result = async_runtime(&cli).block_on(run(cli));
+  if let Err(error) = result {
+    exit_with(error);
   }
-  .await;
+}
 
-  if let Err(e) = result {
-    if let SynopkgError::CliError(clap_err) = &e
-      && matches!(clap_err.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion)
-    {
-      println!("{clap_err}");
-      return;
-    }
-    let msg = e.to_string();
-    if !msg.is_empty() {
-      error!("{e}");
-    }
-    exit(1);
+/// The runtime which async code runs on. Only `update` waits on anything:
+/// it talks to the registry on a pool of threads. Every other command runs
+/// straight through, and starting that pool for them is wasted work.
+fn async_runtime(cli: &Result<Cli, SynopkgError>) -> tokio::runtime::Runtime {
+  let waits_on_the_registry = cli.as_ref().is_ok_and(|cli| cli.subcommand.asks_the_registry());
+  let mut runtime = if waits_on_the_registry {
+    tokio::runtime::Builder::new_multi_thread()
+  } else {
+    tokio::runtime::Builder::new_current_thread()
+  };
+  runtime.enable_all().build().expect("Failed building the Runtime")
+}
+
+/// Run the command the user asked for: read the project, work out the state
+/// of every instance, then report or fix.
+async fn run(cli: Result<Cli, SynopkgError>) -> Result<(), SynopkgError> {
+  let cli = cli?;
+  // Before anything else, so lines logged while setting up are not lost
+  logger::configure(&cli);
+  let env = Env::from_process();
+  let io = Arc::new(LiveDiskIo::new());
+  let registry_client = registry_client(&cli, &env, &io);
+  let tui = LiveTui::new();
+  // A clone, so the cache is saved when `registry_client` drops after `run`
+  let (ctx, registry_updates) = synopkg::synopkg(cli, &*io, &env, registry_client.clone()).await?;
+  debug!("config: {:#?}", ctx.config);
+  debug!("registry config: {:#?}", ctx.registry_config);
+  // The process exits next, so the `Context` is not freed piece by piece
+  synopkg::run(ctx, registry_updates, &*io, &tui).map(Context::release)
+}
+
+/// What `update` asks the npm registry through, which remembers answers on
+/// disk unless told not to. Other commands never ask and have none.
+fn registry_client(cli: &Cli, env: &Env, io: &Arc<LiveDiskIo>) -> Option<Arc<dyn RegistryClient>> {
+  if !cli.subcommand.asks_the_registry() {
+    return None;
   }
+  let cache_filepath = (!cli.no_cache).then(|| default_cache_filepath(env)).flatten();
+  Some(match cache_filepath {
+    Some(filepath) => Arc::new(CachedRegistryClient::new(LiveRegistryClient::new(), Arc::clone(io), filepath)),
+    None => Arc::new(LiveRegistryClient::new()),
+  })
+}
+
+/// Print what went wrong and leave. Help and the version number arrive as
+/// errors too: they are printed, and are not failures.
+fn exit_with(error: SynopkgError) {
+  if let SynopkgError::CliError(clap_err) = &error
+    && matches!(clap_err.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion)
+  {
+    println!("{clap_err}");
+    return;
+  }
+  let msg = error.to_string();
+  if !msg.is_empty() {
+    error!("{error}");
+  }
+  exit(1);
 }

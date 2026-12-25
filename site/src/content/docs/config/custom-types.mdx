@@ -10,7 +10,7 @@ import Details from "@site/components/details.astro";
 
 Extend synopkg to manage other parts of package.json files than those provided by default.
 
-Custom types behave indentically to the default [dependency types](REF_DEPENDENCY_TYPES) (such as `prod` or `peer`). When you define a custom type, you are adding to the list of valid names that can be passed to the:
+Custom types behave identically to the default [dependency types](REF_DEPENDENCY_TYPES) (such as `prod` or `peer`). When you define a custom type, you are adding to the list of valid names that can be passed to the:
 
 - `--dependency-types` CLI option
 - `dependencyTypes` property of [Version Groups](CONFIG_VERSION_GROUPS), [Semver Groups](CONFIG_SEMVER_GROUPS), and [Dependency Groups](CONFIG_DEPENDENCY_GROUPS).
@@ -55,7 +55,7 @@ This is how the default dependency types are defined:
 }
 ```
 
-Pick a strategy below based on the shape of your data.
+Pick a strategy below based on the shape of your data. A `strategy` which is not one of the four below, or a `name~version` type without a `namePath`, is a configuration error and exits 1.
 
 ## `name@version`
 
@@ -191,7 +191,7 @@ Must be `"version"`.
 
 ## `versionsByName`
 
-A typical dependency object where keys are package names and values are version strings.
+A typical dependency object where keys are dependency names and values are version strings.
 
 ```json title="package.json"
 {
@@ -226,6 +226,33 @@ The name of the new dependency type you are adding to synopkg. Synopkg ships wit
 
 The location in each package.json of the `{ "name": "version" }` object. Use dot notation for nested properties (eg. `dependencies`, `pnpm.overrides`).
 
+Only two locations have their keys read as [pnpm override keys](REF_DEPENDENCY_TYPES#pnpm-override-keys), such as `qar@1>zoo`: `pnpm.overrides` in `package.json` and `overrides` in `pnpm-workspace.yaml`. Keys anywhere else are read as dependency names. pnpm 11 and later ignore `pnpm.overrides` in `package.json` and read overrides only from `pnpm-workspace.yaml`, which the default `pnpmOverrides` type reads, so a custom type for `pnpm.overrides` matters only to projects on older pnpm.
+
 ### \[name\].strategy <Badge text="Required" variant="danger" />
 
 Must be `"versionsByName"`.
+
+## Reading from pnpm-workspace.yaml
+
+By default a custom type reads from each `package.json`. Set `source` to `"PnpmWorkspace"` to read from `pnpm-workspace.yaml` instead, which is how the built-in `pnpmOverrides` type is defined.
+
+```yaml title="pnpm-workspace.yaml"
+trustedDependencies:
+  lodash: 4.17.21
+```
+
+```json title=".synopkgrc.json"
+{
+  "customTypes": {
+    "trusted": {
+      "strategy": "versionsByName",
+      "path": "trustedDependencies",
+      "source": "PnpmWorkspace"
+    }
+  }
+}
+```
+
+### \[name\].source <Badge text="Optional" variant="note" />
+
+Which file the custom type reads from. One of `"PackageJson"` (the default) or `"PnpmWorkspace"`.

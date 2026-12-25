@@ -17,12 +17,21 @@ export interface RcFile {
   maxConcurrentRequests?: number;
   /**
    * Skip dependency updates published less than this many minutes ago.
-   * `0` disables the filter. When omitted, the value from the project's
-   * `pnpm-workspace.yaml` is used; if neither is set, defaults to `1440`
-   * (one day). Setting it here always overrides the pnpm value.
-   * @see https://pnpm.io/settings#minimumreleaseage
+   * `0` disables the filter. When omitted, the value is read from your
+   * package manager's config (`.npmrc`, `pnpm-workspace.yaml`,
+   * `.yarnrc.yml` or `bunfig.toml`); if none sets it, defaults to `1440`
+   * (one day). Setting it here always overrides the inherited value.
+   * @see https://envrs.github.io/synopkg/config/minimum-release-age
    */
   minimumReleaseAge?: number;
+  /**
+   * Packages exempt from `minimumReleaseAge`: exact names, globs such as
+   * `@myorg/*`, or `name@<versions>` (exact versions joined by `||`, or a
+   * semver range). When set, even to `[]`, it replaces the list inherited
+   * from your package manager's config.
+   * @see https://envrs.github.io/synopkg/config/minimum-release-age-exclude
+   */
+  minimumReleaseAgeExclude?: string[];
   /** @see https://envrs.github.io/synopkg/semver-groups */
   semverGroups?: SemverGroup.Any[];
   /** @see https://envrs.github.io/synopkg/update-groups */
@@ -41,6 +50,8 @@ export interface RcFile {
   sourceMode?: 'replace' | 'extend';
   /** @see https://envrs.github.io/synopkg/config/strict */
   strict?: boolean;
+  /** @see https://envrs.github.io/synopkg/value-groups */
+  valueGroups?: ValueGroup[];
   /** @see https://envrs.github.io/synopkg/version-groups */
   versionGroups?: VersionGroup.Any[];
 
@@ -82,6 +93,19 @@ export interface DependencyGroup {
   packages?: string[];
   /** @see https://envrs.github.io/synopkg/config/dependency-groups/#specifiertypes */
   specifierTypes?: SpecifierType[];
+}
+
+export interface ValueGroup {
+  /** @see https://envrs.github.io/synopkg/value-groups/#label */
+  label?: string;
+  /** @see https://envrs.github.io/synopkg/value-groups/#packages */
+  packages?: string[];
+  /** @see https://envrs.github.io/synopkg/value-groups/#severity */
+  severity?: { PropertyIsNotInValueGroup?: Severity };
+  /** @see https://envrs.github.io/synopkg/value-groups/#strategy */
+  strategy?: 'merge' | 'replace';
+  /** @see https://envrs.github.io/synopkg/value-groups/#values */
+  values: { [path: string]: unknown };
 }
 
 namespace SemverGroup {
@@ -174,6 +198,7 @@ namespace VersionGroup {
       SemverRangeMismatch?: Severity;
       DiffersToLocal?: Severity;
       DiffersToCatalog?: Severity;
+      MissingFromCatalog?: Severity;
       DiffersToHighestOrLowestSemver?: Severity;
     };
   }
@@ -187,15 +212,7 @@ namespace VersionGroup {
     };
   }
   export type Any =
-    | Banned
-    | Catalog
-    | Ignored
-    | Pinned
-    | SameRange
-    | SameMinor
-    | SemverRangeOnly
-    | SnappedTo
-    | Standard;
+    Banned | Catalog | Ignored | Pinned | SameRange | SameMinor | SemverRangeOnly | SnappedTo | Standard;
 }
 
 namespace CustomType {
@@ -263,6 +280,8 @@ type AnyString = string & {};
 /** Each Instance printed by `synopkg json` and `synopkg fix --reporter json` */
 export type JsonOutput = {
   dependency: string;
+  /** The key the instance is written under within its dependency type, e.g. `qar@1>zoo` for a pnpm override; for a nested npm override, the keys on its path joined with `>`; equal to `dependency` for an ordinary dependency. */
+  key: string;
   dependencyGroup: string;
   dependencyType: DependencyType;
   package: string;
@@ -299,7 +318,10 @@ export type FormatStatusCode =
   | 'RepositoryPropertyIsNotFormatted'
   | 'PropertyIsNotSortedAz'
   | 'PackagePropertiesAreNotSorted'
-  | 'ExportsPropertyIsNotSorted';
+  | 'ExportsPropertyIsNotSorted'
+  | 'PropertyDiffersFromValueGroup'
+  | 'PropertyIsBannedByValueGroup'
+  | 'PropertyIsNotInValueGroup';
 
 export type VersionGroupVariant =
   | 'Banned'
@@ -314,11 +336,16 @@ export type VersionGroupVariant =
   | 'SnappedTo';
 
 export type StatusCode =
+  | 'IsCatalog'
+  | 'IsCatalogDefinition'
   | 'IsHighestOrLowestSemver'
   | 'IsIdenticalToLocal'
   | 'IsIdenticalToPin'
   | 'IsIdenticalToSnapTarget'
   | 'IsIgnored'
+  | 'IsScopedOverride'
+  | 'IsOverrideRemoval'
+  | 'IsOverrideReference'
   | 'IsLocalAndValid'
   | 'IsNonSemverButIdentical'
   | 'SatisfiesHighestOrLowestSemver'
@@ -346,7 +373,14 @@ export type StatusCode =
   | 'NonSemverMismatch'
   | 'SameRangeMismatch'
   | 'SameMinorMismatch'
+  | 'SameMinorHasMajorMismatch'
+  | 'NotUsingCatalogAndCatalogUnknown'
+  | 'DiffersToCatalogAndCatalogsDisagree'
+  | 'MissingFromCatalogAndNonSemverMismatch'
+  | 'CannotInferCatalogFile'
   | 'DependsOnMissingSnapTarget'
+  | 'DependsOnMissingCatalogDefinition'
+  | 'RefuseToCatalogLocal'
   | 'InvalidLocalVersion'
   | 'RefuseToBanLocal'
   | 'RefuseToPinLocal'

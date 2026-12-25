@@ -1,21 +1,26 @@
 use {
-  crate::disk::{DiskDirEntry, DiskIo, DiskIoError, File, NodeJsError, YamlFile, detect_formatting},
+  crate::disk::{DiskIo, DiskIoError, File, NodeJsError, YamlFile, detect_formatting, parse_yaml_file_strict},
   std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
+    sync::Mutex,
   },
 };
 
 /// In-memory filesystem for testing.
 ///
 /// Captures writes so tests can assert on serialised output. Reads
-/// pull from the mock files map.
+/// pull from the mock files map. `Send + Sync`, so it can sit behind the
+/// `Arc` a `CachedRegistryClient` takes.
+#[derive(Debug)]
 pub struct MockDiskIo {
   root: PathBuf,
   files: HashMap<PathBuf, String>,
-  writes: RefCell<HashMap<PathBuf, Vec<u8>>>,
-  fail_writes: HashSet<PathBuf>,
+  /// Files whose contents are not necessarily UTF-8
+  byte_files: HashMap<PathBuf, Vec<u8>>,
+  unwritable_files: Vec<PathBuf>,
+  unreadable_files: Vec<PathBuf>,
+  writes: Mutex<HashMap<PathBuf, Vec<u8>>>,
 }
 
 impl MockDiskIo {
@@ -23,8 +28,10 @@ impl MockDiskIo {
     Self {
       root: std::env::current_dir().unwrap(),
       files: HashMap::new(),
-      writes: RefCell::new(HashMap::new()),
-      fail_writes: HashSet::new(),
+      byte_files: HashMap::new(),
+      unwritable_files: Vec::new(),
+      unreadable_files: Vec::new(),
+      writes: Mutex::new(HashMap::new()),
     }
   }
 
@@ -38,6 +45,24 @@ impl MockDiskIo {
     self.files.insert(abs_path, contents);
   }
 
+  /// Add a file whose bytes may not be UTF-8, served by `read_bytes`.
+  /// `relative_path` is relative to root.
+  pub fn add_bytes(&mut self, relative_path: &str, contents: &[u8]) {
+    let abs_path = self.root.join(relative_path);
+    self.byte_files.insert(abs_path, contents.to_vec());
+  }
+
+  /// Make every write to `relative_path` fail with a permission error.
+  pub fn fail_write_at(&mut self, relative_path: &str) {
+    self.unwritable_files.push(self.root.join(relative_path));
+  }
+
+  /// Make every `read_textfile` and `read_bytes` of `relative_path` fail with a
+  /// permission error, as if the file exists but cannot be read.
+  pub fn fail_read_at(&mut self, relative_path: &str) {
+    self.unreadable_files.push(self.root.join(relative_path));
+  }
+
   pub fn add_json<V: serde::Serialize>(&mut self, relative_path: &str, value: &V) {
     let raw = serde_json::to_string_pretty(value).unwrap();
     self.add_file(relative_path, raw);
@@ -46,7 +71,7 @@ impl MockDiskIo {
   /// Inspect captured write bytes for a path. `None` if nothing was
   /// written there.
   pub fn written_bytes(&self, path: &Path) -> Option<Vec<u8>> {
-    self.writes.borrow().get(path).cloned()
+    self.writes.lock().expect("writes lock").get(path).cloned()
   }
 
   /// Inspect captured write text for a path (UTF-8). `None` if nothing
@@ -54,28 +79,26 @@ impl MockDiskIo {
   pub fn written_text(&self, path: &Path) -> Option<String> {
     self
       .writes
-      .borrow()
+      .lock()
+      .expect("writes lock")
       .get(path)
       .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
   }
 
-  pub fn fail_write_at(&mut self, relative_path: &str) {
-    self.fail_writes.insert(self.root.join(relative_path));
-  }
-
-  fn write_error(&self, filepath: &Path) -> Option<DiskIoError> {
-    self
-      .fail_writes
-      .contains(filepath)
-      .then(|| DiskIoError::FileWrite(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied")))
-  }
-
   fn has_children(&self, dir: &Path) -> bool {
-    self.files.keys().any(|f| f.starts_with(dir) && f != dir)
+    self
+      .files
+      .keys()
+      .chain(self.byte_files.keys())
+      .any(|f| f.starts_with(dir) && f != dir)
   }
 
-  fn record_write(&self, path: &Path, bytes: Vec<u8>) {
-    self.writes.borrow_mut().insert(path.to_path_buf(), bytes);
+  fn record_write(&self, path: &Path, bytes: Vec<u8>) -> Result<(), DiskIoError> {
+    if self.unwritable_files.iter().any(|unwritable| unwritable == path) {
+      return Err(DiskIoError::FileWrite(std::io::ErrorKind::PermissionDenied.into()));
+    }
+    self.writes.lock().expect("writes lock").insert(path.to_path_buf(), bytes);
+    Ok(())
   }
 }
 
@@ -85,24 +108,7 @@ impl DiskIo for MockDiskIo {
   }
 
   fn path_exists(&self, filepath: &Path) -> bool {
-    self.files.contains_key(filepath) || self.has_children(filepath)
-  }
-
-  fn read_dir(&self, path: &Path) -> Result<Vec<DiskDirEntry>, std::io::Error> {
-    let mut seen = HashSet::new();
-    let mut entries = Vec::new();
-    for file_path in self.files.keys() {
-      if let Ok(relative) = file_path.strip_prefix(path)
-        && let Some(first_component) = relative.iter().next()
-      {
-        let child_path = path.join(first_component);
-        if seen.insert(child_path.clone()) {
-          let is_dir = relative.iter().count() > 1;
-          entries.push(DiskDirEntry::new(child_path, is_dir));
-        }
-      }
-    }
-    Ok(entries)
+    self.files.contains_key(filepath) || self.byte_files.contains_key(filepath) || self.has_children(filepath)
   }
 
   fn read_json_file<V: serde::de::DeserializeOwned>(&self, filepath: &Path) -> Option<Result<File<V>, DiskIoError>> {
@@ -117,34 +123,51 @@ impl DiskIo for MockDiskIo {
   }
 
   fn read_bytes(&self, filepath: &Path) -> Option<Result<Vec<u8>, DiskIoError>> {
-    self.files.get(filepath).map(|raw| Ok(raw.as_bytes().to_vec()))
+    if self.unreadable_files.iter().any(|unreadable| unreadable == filepath) {
+      return Some(Err(DiskIoError::FileRead(std::io::ErrorKind::PermissionDenied.into())));
+    }
+    self
+      .files
+      .get(filepath)
+      .map(|raw| raw.as_bytes().to_vec())
+      .or_else(|| self.byte_files.get(filepath).cloned())
+      .map(Ok)
   }
 
   fn read_textfile(&self, filepath: &Path) -> Option<Result<File<String>, DiskIoError>> {
-    self.files.get(filepath).map(|raw| {
-      Ok(File {
+    if self.unreadable_files.iter().any(|unreadable| unreadable == filepath) {
+      return Some(Err(DiskIoError::FileRead(std::io::ErrorKind::PermissionDenied.into())));
+    }
+    if let Some(raw) = self.files.get(filepath) {
+      return Some(Ok(File {
         filepath: filepath.to_path_buf(),
         formatting: detect_formatting(raw),
         contents: raw.clone(),
         dirty: false,
-      })
+      }));
+    }
+    // Like `fs::read_to_string`, bytes which are not UTF-8 are a read error.
+    self.byte_files.get(filepath).map(|bytes| {
+      String::from_utf8(bytes.clone())
+        .map_err(|_| {
+          DiskIoError::FileRead(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+          ))
+        })
+        .map(|raw| File {
+          filepath: filepath.to_path_buf(),
+          formatting: detect_formatting(&raw),
+          contents: raw,
+          dirty: false,
+        })
     })
   }
 
   fn read_yaml_file(&self, filepath: &Path) -> Option<Result<YamlFile, DiskIoError>> {
-    self.files.get(filepath).map(|raw| {
-      let formatting = detect_formatting(raw);
-      yaml_serde::from_str::<yaml_serde::Value>(raw)
-        .map_err(DiskIoError::YamlParse)
-        .map(|contents| YamlFile {
-          filepath: filepath.to_path_buf(),
-          formatting,
-          contents,
-          raw: raw.clone(),
-          patches: Vec::new(),
-          dirty: false,
-        })
-    })
+    self
+      .read_textfile(filepath)
+      .map(|res| res.and_then(|file| parse_yaml_file_strict(file.contents, file.filepath)))
   }
 
   fn read_yaml_typed<V: serde::de::DeserializeOwned>(&self, filepath: &Path) -> Option<Result<File<V>, DiskIoError>> {
@@ -159,26 +182,12 @@ impl DiskIo for MockDiskIo {
   }
 
   fn write_bytes(&self, filepath: &Path, bytes: &[u8]) -> Result<(), DiskIoError> {
-    self.record_write(filepath, bytes.to_vec());
-    Ok(())
+    self.record_write(filepath, bytes.to_vec())
   }
 
   fn write_json_file<V: serde::ser::Serialize>(&self, file: &File<V>) -> Result<(), DiskIoError> {
-    if let Some(error) = self.write_error(&file.filepath) {
-      return Err(error);
-    }
     let bytes = crate::disk::get_pretty_json_bytes(file)?;
-    self.record_write(&file.filepath, bytes);
-    Ok(())
-  }
-
-  fn write_yaml_file(&self, file: &YamlFile) -> Result<(), DiskIoError> {
-    if let Some(error) = self.write_error(&file.filepath) {
-      return Err(error);
-    }
-    let bytes = crate::disk::render_yaml_bytes(file)?;
-    self.record_write(&file.filepath, bytes);
-    Ok(())
+    self.record_write(&file.filepath, bytes)
   }
 
   fn find_package_jsons(&self, root: &Path, patterns: &[String]) -> Vec<PathBuf> {
@@ -188,7 +197,7 @@ impl DiskIo for MockDiskIo {
     }
     let overrides = builder.build().unwrap_or_else(|_| ignore::overrides::Override::empty());
 
-    self
+    let mut found: Vec<PathBuf> = self
       .files
       .keys()
       .filter(|path| path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".json")))
@@ -197,6 +206,9 @@ impl DiskIo for MockDiskIo {
         overrides.matched(rel, false).is_whitelist()
       })
       .cloned()
-      .collect()
+      .collect();
+    // Stable order: the real walk follows the OS listing order, which a map cannot reproduce
+    found.sort();
+    found
   }
 }

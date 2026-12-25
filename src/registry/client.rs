@@ -5,15 +5,19 @@ mod client_test;
 use {
   crate::dependency::UpdateUrl,
   log::debug,
-  reqwest::{Client, StatusCode, header::ACCEPT},
+  reqwest::{
+    Client, ClientBuilder, StatusCode,
+    header::{ACCEPT, AUTHORIZATION},
+  },
   serde::{Deserialize, Serialize},
   serde_json::Value,
   std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
   },
   thiserror::Error,
+  tokio::sync::OnceCell,
 };
 
 #[derive(Error, Debug)]
@@ -21,12 +25,24 @@ pub enum RegistryError {
   #[error("Failed to fetch package '{url}': {source}")]
   FetchError {
     url: String,
+    kind: TransportKind,
     #[source]
     source: Box<dyn std::error::Error + Send + Sync>,
   },
 
   #[error("HTTP error for package '{url}': {status}")]
   HttpError { url: String, status: StatusCode },
+}
+
+/// Why a request got no status to act on
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKind {
+  Connect,
+  Timeout,
+  RedirectRefused,
+  /// A 200 whose body is not a package
+  BadResponse,
+  Other,
 }
 
 /// Registry responses such as https://registry.npmjs.org/colors
@@ -61,18 +77,33 @@ pub trait RegistryClient: std::fmt::Debug + Send + Sync {
 
 /// The real implementation of `RegistryClient` which makes network
 /// requests against the npm registry. Pure HTTP — caching is layered on
-/// via `CachedRegistryClient`.
+/// via `CachedRegistryClient`. Sends only the auth it is given.
 #[derive(Debug)]
 pub struct LiveRegistryClient {
-  pub client: Client,
+  /// Taken by the first request, so runs that never fetch skip loading the native cert store
+  builder: Mutex<Option<ClientBuilder>>,
+  client: OnceCell<Result<Client, Arc<reqwest::Error>>>,
 }
 
 #[async_trait::async_trait]
 impl RegistryClient for LiveRegistryClient {
   async fn fetch(&self, update_url: &UpdateUrl) -> Result<Arc<AllPackageVersions>, RegistryError> {
-    let req = self.client.get(&update_url.url).header(ACCEPT, "application/json");
-    debug!("GET {update_url:?}");
-    match req.send().await {
+    let client = self.client().await.as_ref().map_err(|err| RegistryError::FetchError {
+      url: update_url.url.to_string(),
+      kind: TransportKind::Other,
+      source: Box::new(Arc::clone(err)),
+    })?;
+    let mut request = client.get(update_url.url.clone()).header(ACCEPT, "application/json");
+    if let Some(auth) = &update_url.auth {
+      let value = auth.header_value().map_err(|err| RegistryError::FetchError {
+        url: update_url.url.to_string(),
+        kind: TransportKind::Other,
+        source: Box::new(err),
+      })?;
+      request = request.header(AUTHORIZATION, value);
+    }
+    debug!("GET {}", update_url.url);
+    match request.send().await {
       Ok(res) => match res.status() {
         StatusCode::OK => match res.json::<PackageMeta>().await {
           Ok(package_meta) => {
@@ -98,6 +129,7 @@ impl RegistryClient for LiveRegistryClient {
           }
           Err(err) => Err(RegistryError::FetchError {
             url: update_url.url.to_string(),
+            kind: transport_kind(&err),
             source: Box::new(err),
           }),
         },
@@ -108,6 +140,7 @@ impl RegistryClient for LiveRegistryClient {
       },
       Err(err) => Err(RegistryError::FetchError {
         url: update_url.url.to_string(),
+        kind: transport_kind(&err),
         source: Box::new(err),
       }),
     }
@@ -116,12 +149,49 @@ impl RegistryClient for LiveRegistryClient {
 
 impl LiveRegistryClient {
   pub fn new() -> Self {
+    Self::with_builder(Client::builder())
+  }
+
+  pub fn with_builder(builder: ClientBuilder) -> Self {
     LiveRegistryClient {
-      client: Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .expect("Failed to build reqwest client"),
+      builder: Mutex::new(Some(builder)),
+      client: OnceCell::new(),
     }
+  }
+
+  async fn client(&self) -> &Result<Client, Arc<reqwest::Error>> {
+    self
+      .client
+      .get_or_init(|| async {
+        let builder = self
+          .builder
+          .lock()
+          .ok()
+          .and_then(|mut builder| builder.take())
+          .unwrap_or_else(Client::builder);
+        configure(builder).build().map_err(Arc::new)
+      })
+      .await
+  }
+}
+
+/// Settings every client built here must have
+fn configure(builder: ClientBuilder) -> ClientBuilder {
+  builder
+    .connect_timeout(Duration::from_secs(5))
+    // Per read, so a large packument that is still arriving is not cut off.
+    .read_timeout(Duration::from_secs(30))
+    // Overall cap, so a server sending a byte at a time cannot hang `update`.
+    .timeout(Duration::from_secs(300))
+}
+
+/// A timeout is checked first, as one while connecting or reading the body is also a connect or body error
+fn transport_kind(err: &reqwest::Error) -> TransportKind {
+  match err {
+    err if err.is_redirect() => TransportKind::RedirectRefused,
+    err if err.is_timeout() => TransportKind::Timeout,
+    err if err.is_connect() => TransportKind::Connect,
+    err if err.is_body() || err.is_decode() => TransportKind::BadResponse,
+    _ => TransportKind::Other,
   }
 }

@@ -1,16 +1,23 @@
 use {
   crate::{
+    catalog_name::CatalogName,
+    catalog_strategy::pnpm_or_bun_catalog_name,
     disk::{
-      Disk, DiskIoError, File, PackageManager, PendingYamlOp, detect_formatting, empty_yaml_file, ensure_object_path,
-      insert_catalog_definition, json_values_differ, json_view, parse_yaml_file, remove_catalog_definition, remove_prop, render_yaml_bytes,
-      set_nested_prop, set_prop,
+      Disk, DiskIoError, File, PackageJsonRead, PackageManager, PendingYamlOp, YarnFlavour, detect_formatting, empty_yaml_file,
+      ensure_object_path, insert_catalog_definition, json_values_differ, json_view, parse_yaml_file, remove_from_block, remove_prop,
+      render_yaml_bytes, set_nested_prop, set_prop,
     },
     specifier::Specifier,
-    test::mock_disk::MockDiskIo,
+    test::{builder::TestBuilder, log_capture::capture, mock_disk::MockDiskIo},
   },
+  log::Level,
   serde_json::json,
   std::path::PathBuf,
 };
+
+fn legacy() -> CatalogName {
+  CatalogName::Named("legacy".to_string())
+}
 
 fn json_file_from_value(value: serde_json::Value) -> File<serde_json::Value> {
   File {
@@ -47,6 +54,130 @@ fn detects_bun_from_legacy_binary_lockfile() {
   io.add_file("bun.lockb", String::new());
   let disk = Disk::from_workspace(&io, io.root()).unwrap();
   assert_eq!(disk.package_manager, Some(PackageManager::Bun));
+}
+
+#[test]
+fn detects_the_package_manager_from_package_manager_then_lock_files() {
+  use PackageManager::*;
+  let cases: &[(&str, &[&str], Option<serde_json::Value>, PackageManager)] = &[
+    (
+      "packageManager beats a yarn lock file",
+      &["yarn.lock"],
+      Some(json!("pnpm@9.1.0+sha512.abc")),
+      Pnpm,
+    ),
+    (
+      "packageManager beats a pnpm lock file",
+      &["pnpm-lock.yaml"],
+      Some(json!("yarn@4.0.0")),
+      Yarn,
+    ),
+    (
+      "packageManager beats pnpm-workspace.yaml",
+      &["pnpm-workspace.yaml"],
+      Some(json!("npm@10.0.0")),
+      Npm,
+    ),
+    ("packageManager without a lock file", &[], Some(json!("bun@1.1.0")), Bun),
+    ("packageManager without a version", &["yarn.lock"], Some(json!("pnpm")), Pnpm),
+    (
+      "an unknown packageManager falls back to lock files",
+      &["yarn.lock"],
+      Some(json!("cnpm@1.0.0")),
+      Yarn,
+    ),
+    (
+      "a non-string packageManager falls back to lock files",
+      &["package-lock.json"],
+      Some(json!(42)),
+      Npm,
+    ),
+    ("pnpm lock file beats yarn lock file", &["yarn.lock", "pnpm-lock.yaml"], None, Pnpm),
+    (
+      "yarn lock file beats npm lock file",
+      &["package-lock.json", "yarn.lock"],
+      None,
+      Yarn,
+    ),
+    ("npm lock file beats bun lock file", &["bun.lock", "package-lock.json"], None, Npm),
+    ("nothing to go on", &[], None, Unknown),
+  ];
+  for (name, lock_files, package_manager, expected) in cases {
+    let mut io = MockDiskIo::new();
+    for lock_file in *lock_files {
+      io.add_file(lock_file, String::new());
+    }
+    let mut root = json!({ "name": "root" });
+    if let Some(value) = package_manager {
+      root["packageManager"] = value.clone();
+    }
+    io.add_file("package.json", root.to_string());
+    let disk = Disk::from_workspace(&io, io.root()).unwrap();
+    assert_eq!(disk.package_manager, Some(*expected), "{name}");
+  }
+}
+
+#[test]
+fn detects_the_yarn_flavour_only_for_yarn_projects() {
+  use YarnFlavour::*;
+  const BERRY_LOCKFILE: &str = "__metadata:\n  version: 8\n";
+  /// Label, files and their contents, expected flavour
+  type Case = (&'static str, &'static [(&'static str, &'static str)], Option<YarnFlavour>);
+  let cases: &[Case] = &[
+    ("an empty yarn lock file", &[("yarn.lock", "")], Some(Classic)),
+    (
+      "a yarn lock file opening with the metadata key",
+      &[("yarn.lock", BERRY_LOCKFILE)],
+      Some(Berry),
+    ),
+    (
+      "a project yarnrc.yml beside an empty yarn lock file",
+      &[(".yarnrc.yml", "nodeLinker: node-modules\n"), ("yarn.lock", "")],
+      Some(Berry),
+    ),
+    (
+      "packageManager names yarn 2 or later and there is no lock file",
+      &[("package.json", r#"{"packageManager":"yarn@4.1.0+sha512.x"}"#)],
+      Some(Berry),
+    ),
+    (
+      "an invalid root package.json beside a berry yarn lock file",
+      &[("package.json", r#"{"packageManager": "#), ("yarn.lock", BERRY_LOCKFILE)],
+      Some(Berry),
+    ),
+    (
+      "a yarnrc.yml in a pnpm project",
+      &[("pnpm-lock.yaml", ""), (".yarnrc.yml", "nodeLinker: node-modules\n")],
+      None,
+    ),
+    (
+      "a berry yarn lock file when packageManager names pnpm",
+      &[
+        ("package.json", r#"{"packageManager":"pnpm@9.0.0"}"#),
+        ("yarn.lock", BERRY_LOCKFILE),
+      ],
+      None,
+    ),
+    ("nothing to go on", &[], None),
+  ];
+  for (name, files, expected) in cases {
+    let mut io = MockDiskIo::new();
+    for (path, contents) in *files {
+      io.add_file(path, contents.to_string());
+    }
+    let disk = Disk::from_workspace(&io, io.root()).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    assert_eq!(disk.yarn_flavour, *expected, "{name}");
+  }
+}
+
+#[test]
+fn pnpm_workspace_yaml_is_not_loaded_when_package_manager_names_another() {
+  let mut io = MockDiskIo::new();
+  io.add_file("pnpm-workspace.yaml", "packages:\n  - 'apps/*'\n".to_string());
+  io.add_file("package.json", json!({ "packageManager": "yarn@4.0.0" }).to_string());
+  let disk = Disk::from_workspace(&io, io.root()).unwrap();
+  assert_eq!(disk.package_manager, Some(PackageManager::Yarn));
+  assert!(disk.pnpm_workspace.is_none());
 }
 
 #[test]
@@ -94,6 +225,8 @@ fn disk_constructs_without_io_field() {
     package_json_root_idx: None,
     package_manager: None,
     pnpm_workspace: None,
+    yarn_flavour: None,
+    yarnrc: None,
   };
   assert_eq!(disk.cwd, std::path::PathBuf::from("/test"));
 }
@@ -137,6 +270,53 @@ fn disk_load_package_files_skips_root_path() {
   let a_path = io.root().join("packages/a/package.json");
   disk.load_package_files(&io, &[root_path, a_path]);
   assert_eq!(disk.package_json_files.len(), 2, "root must not be re-loaded; only `a` appended");
+}
+
+#[test]
+fn reading_package_files_changes_nothing_until_they_are_added() {
+  let mut io = MockDiskIo::new();
+  io.add_file("package.json", "{\"name\":\"root\"}".to_string());
+  io.add_file("packages/a/package.json", "{\"name\":\"a\"}".to_string());
+  io.add_file("packages/b/package.json", "not json".to_string());
+  let mut disk = Disk::from_workspace(&io, io.root()).unwrap();
+  let paths = [
+    io.root().join("package.json"),
+    io.root().join("packages/a/package.json"),
+    io.root().join("packages/b/package.json"),
+    io.root().join("packages/missing/package.json"),
+  ];
+  let reads = disk.read_package_files(&io, &paths);
+  assert_eq!(disk.package_json_files.len(), 1, "nothing appended by reading");
+  assert_eq!(reads.len(), 3, "one outcome per path which is not the root");
+  assert!(matches!(&reads[0], PackageJsonRead::Parsed(file) if file.filepath == paths[1]));
+  assert!(matches!(&reads[1], PackageJsonRead::InvalidJson { path, .. } if *path == paths[2]));
+  assert!(matches!(&reads[2], PackageJsonRead::Missing { path } if *path == paths[3]));
+  let ((), log) = capture(|| disk.add_package_files(reads));
+  assert!(
+    log
+      .iter()
+      .any(|(level, line)| *level == Level::Error && line.starts_with(&format!("Invalid JSON at {}", paths[2].display()))),
+    "{log:?}"
+  );
+  assert_eq!(disk.package_json_files.len(), 2, "only the valid file is appended");
+  assert_eq!(disk.package_json_files[1].filepath, paths[1]);
+}
+
+#[test]
+fn package_files_keep_the_order_of_their_paths_when_read_on_many_threads() {
+  let mut io = MockDiskIo::new();
+  io.add_file("package.json", "{\"name\":\"root\"}".to_string());
+  let paths: Vec<PathBuf> = (0..500)
+    .map(|i| {
+      let relative = format!("packages/p{i}/package.json");
+      io.add_file(&relative, format!("{{\"name\":\"p{i}\"}}"));
+      io.root().join(relative)
+    })
+    .collect();
+  let mut disk = Disk::from_workspace(&io, io.root()).unwrap();
+  disk.load_package_files(&io, &paths);
+  let loaded: Vec<&PathBuf> = disk.package_json_files.iter().skip(1).map(|file| &file.filepath).collect();
+  assert_eq!(loaded, paths.iter().collect::<Vec<_>>());
 }
 
 #[test]
@@ -189,7 +369,7 @@ fn insert_catalog_definition_marks_yaml_dirty() {
     .unwrap_or_else(|| empty_yaml_file(PathBuf::from("/test/pnpm-workspace.yaml")));
   yaml.dirty = false;
   let specifier = Specifier::new("^18.0.0");
-  let changed = insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  let changed = insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   assert!(changed, "first insert reports state change");
   assert!(yaml.dirty, "insert_catalog_definition must flip yaml.dirty");
 }
@@ -243,7 +423,7 @@ fn insert_into_existing_default_block_records_add_patch() {
   let raw = "catalog:\n  lodash: ^4.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   assert_eq!(yaml.patches.len(), 1, "exactly one Add patch expected");
   match &yaml.patches[0] {
     PendingYamlOp::Add { segments, key, value } => {
@@ -262,7 +442,7 @@ fn insert_existing_dep_records_replace_patch() {
   let raw = "catalog:\n  react: ^17.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   assert_eq!(yaml.patches.len(), 1, "exactly one Replace patch expected");
   match &yaml.patches[0] {
     PendingYamlOp::Replace { segments, value } => {
@@ -280,7 +460,7 @@ fn insert_into_missing_default_block_records_root_add() {
   let raw = "packages:\n  - 'apps/*'\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   assert_eq!(yaml.patches.len(), 1, "exactly one root Add patch expected");
   match &yaml.patches[0] {
     PendingYamlOp::Add { segments, key, value } => {
@@ -302,7 +482,7 @@ fn insert_into_missing_named_catalog_records_named_add() {
   let raw = "catalogs:\n  modern:\n    react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^16.0.0");
-  insert_catalog_definition(&mut yaml, "legacy", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &legacy(), "react", &specifier);
   assert_eq!(yaml.patches.len(), 1);
   match &yaml.patches[0] {
     PendingYamlOp::Add { segments, key, value } => {
@@ -324,7 +504,7 @@ fn insert_into_missing_catalogs_root_records_root_add() {
   let raw = "catalog:\n  react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^16.0.0");
-  insert_catalog_definition(&mut yaml, "legacy", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &legacy(), "react", &specifier);
   assert_eq!(yaml.patches.len(), 1);
   match &yaml.patches[0] {
     PendingYamlOp::Add { segments, key, value } => {
@@ -350,7 +530,7 @@ fn insert_idempotent_records_no_patch() {
   let raw = "catalog:\n  react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  let changed = insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  let changed = insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   assert!(!changed, "idempotent insert reports no state change");
   assert!(yaml.patches.is_empty(), "no patch pushed on idempotent insert");
   assert!(!yaml.dirty, "dirty must stay false on idempotent insert");
@@ -362,7 +542,7 @@ fn remove_dep_with_siblings_records_single_remove() {
   // patch at route ["catalog", dep_name].
   let raw = "catalog:\n  react: ^18.0.0\n  lodash: ^4.0.0\n";
   let mut yaml = yaml_from(raw);
-  let removed = remove_catalog_definition(&mut yaml, "default", "react");
+  let removed = remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   assert!(removed, "remove returns true when something was removed");
   assert_eq!(yaml.patches.len(), 1, "single Remove patch expected");
   match &yaml.patches[0] {
@@ -378,7 +558,7 @@ fn remove_last_dep_in_default_block_records_two_removes() {
   // Removing the only dep. Block becomes empty → also remove parent.
   let raw = "catalog:\n  react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
-  let removed = remove_catalog_definition(&mut yaml, "default", "react");
+  let removed = remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   assert!(removed);
   assert_eq!(yaml.patches.len(), 2, "two Remove patches expected (dep + parent)");
   match &yaml.patches[0] {
@@ -401,7 +581,7 @@ fn remove_last_dep_in_only_named_catalog_records_three_removes() {
   // the named catalog, and the `catalogs:` map all become empty.
   let raw = "catalogs:\n  legacy:\n    react: ^16.0.0\n";
   let mut yaml = yaml_from(raw);
-  let removed = remove_catalog_definition(&mut yaml, "legacy", "react");
+  let removed = remove_from_block(&mut yaml, &["catalogs".to_string(), "legacy".to_string()], "react");
   assert!(removed);
   assert_eq!(yaml.patches.len(), 3, "three Remove patches expected");
   let segs: Vec<_> = yaml
@@ -422,7 +602,7 @@ fn remove_absent_dep_records_no_patch() {
   // Removing a dep that doesn't exist is a no-op.
   let raw = "catalog:\n  lodash: ^4.0.0\n";
   let mut yaml = yaml_from(raw);
-  let removed = remove_catalog_definition(&mut yaml, "default", "react");
+  let removed = remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   assert!(!removed, "remove returns false on absent dep");
   assert!(yaml.patches.is_empty(), "no patch pushed when nothing removed");
   assert!(!yaml.dirty, "dirty stays false on no-op remove");
@@ -431,7 +611,7 @@ fn remove_absent_dep_records_no_patch() {
 #[test]
 fn remove_from_non_mapping_block_records_no_patch() {
   let mut yaml = yaml_from("catalog: ~\n");
-  let removed = remove_catalog_definition(&mut yaml, "default", "react");
+  let removed = remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   assert!(!removed, "remove returns false when block is not a mapping");
   assert!(yaml.patches.is_empty(), "no patch pushed when nothing removed");
   assert!(!yaml.dirty, "dirty stays false on no-op remove");
@@ -445,7 +625,7 @@ fn yamlpatch_add_quotes_keys_with_reserved_chars() {
   let raw = "catalog:\n  typescript: ^5.9.3\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^1.0.0");
-  insert_catalog_definition(&mut yaml, "default", "@astrojs/check", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "@astrojs/check", &specifier);
   let out = render(&yaml);
   // Output must contain a quoted key and parse as valid YAML.
   assert!(
@@ -473,7 +653,7 @@ fn yamlpatch_add_handles_many_scoped_keys_in_one_pass() {
     "lodash",
     "react",
   ] {
-    insert_catalog_definition(&mut yaml, "default", name, &specifier);
+    insert_catalog_definition(&mut yaml, &CatalogName::Default, name, &specifier);
   }
   let out = render(&yaml);
   yaml_serde::from_str::<yaml_serde::Value>(&out).expect("output must be valid YAML");
@@ -486,7 +666,7 @@ fn yamlpatch_replace_preserves_inline_comment() {
   let raw = "catalog:\n  react: ^17.0.0 # pinned for legacy\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   let out = render(&yaml);
   assert_eq!(out, "catalog:\n  react: ^18.0.0 # pinned for legacy\n");
 }
@@ -498,7 +678,7 @@ fn yamlpatch_replace_preserves_blank_lines_between_blocks() {
   let raw = "catalog:\n  react: ^17.0.0\n\ncatalogs:\n  legacy:\n    react: ^16.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   let out = render(&yaml);
   assert_eq!(out, "catalog:\n  react: ^18.0.0\n\ncatalogs:\n  legacy:\n    react: ^16.0.0\n");
 }
@@ -510,7 +690,7 @@ fn yamlpatch_add_keeps_neighbouring_keys_in_place() {
   let raw = "catalog:\n  react: ^18.0.0\n  lodash: ^4.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^3.0.0");
-  insert_catalog_definition(&mut yaml, "default", "vue", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "vue", &specifier);
   let out = render(&yaml);
   // Existing keys retain order; new key appended at end of block.
   assert!(out.contains("react: ^18.0.0"), "react retained:\n{out}");
@@ -530,7 +710,7 @@ fn yamlpatch_add_creates_missing_default_block() {
   let raw = "packages:\n  - 'apps/*'\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   let out = render(&yaml);
   assert!(out.contains("packages:\n  - 'apps/*'"), "packages preserved:\n{out}");
   assert!(out.contains("catalog:\n  react: ^18.0.0"), "catalog block created:\n{out}");
@@ -543,7 +723,7 @@ fn yamlpatch_add_creates_missing_named_catalog_parent() {
   let raw = "catalog:\n  react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
   let specifier = Specifier::new("^16.0.0");
-  insert_catalog_definition(&mut yaml, "legacy", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &legacy(), "react", &specifier);
   let out = render(&yaml);
   assert!(out.contains("catalog:\n  react: ^18.0.0"), "default catalog preserved:\n{out}");
   assert!(out.contains("catalogs:"), "catalogs parent created:\n{out}");
@@ -571,7 +751,7 @@ const YAML_ADD_CASES: [(&str, &str, &str); 4] = [
 fn yamlpatch_add_to_crlf_file_writes_crlf_on_every_added_line() {
   for (label, lf_raw, catalog) in YAML_ADD_CASES {
     let mut yaml = yaml_from(&lf_raw.replace('\n', "\r\n"));
-    insert_catalog_definition(&mut yaml, catalog, "lodash", &Specifier::new("^4.0.0"));
+    insert_catalog_definition(&mut yaml, &pnpm_or_bun_catalog_name(catalog), "lodash", &Specifier::new("^4.0.0"));
     let out = render(&yaml);
     assert!(out.contains("lodash: ^4.0.0"), "{label}: lodash inserted:\n{out:?}");
     assert_all_breaks_are_crlf(&out, 3);
@@ -582,21 +762,82 @@ fn yamlpatch_add_to_crlf_file_writes_crlf_on_every_added_line() {
 fn yamlpatch_replace_and_remove_in_crlf_file_keep_crlf() {
   let raw = "catalog:\r\n  react: ^17.0.0\r\n  lodash: ^4.0.0\r\n";
   let mut replaced = yaml_from(raw);
-  insert_catalog_definition(&mut replaced, "default", "react", &Specifier::new("^18.0.0"));
+  insert_catalog_definition(&mut replaced, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
   assert_eq!(render(&replaced), "catalog:\r\n  react: ^18.0.0\r\n  lodash: ^4.0.0\r\n");
   let mut removed = yaml_from(raw);
-  remove_catalog_definition(&mut removed, "default", "react");
+  remove_from_block(&mut removed, &["catalog".to_string()], "react");
   assert_eq!(render(&removed), "catalog:\r\n  lodash: ^4.0.0\r\n");
+}
+
+#[test]
+fn yamlpatch_edit_in_a_mostly_lf_file_keeps_its_crlf_lines() {
+  // Two LF lines outnumber the one CRLF line, so the file counts as LF
+  let mut yaml = yaml_from("catalog:\r\n  react: ^17.0.0\n  lodash: ^4.0.0\n");
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
+  assert_eq!(render(&yaml), "catalog:\r\n  react: ^18.0.0\n  lodash: ^4.0.0\n");
 }
 
 #[test]
 fn fresh_yaml_ends_with_exactly_one_newline() {
   let mut created = empty_yaml_file(PathBuf::from("/test/pnpm-workspace.yaml"));
-  insert_catalog_definition(&mut created, "default", "react", &Specifier::new("^18.0.0"));
+  insert_catalog_definition(&mut created, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
   assert_eq!(render(&created), "catalog:\n  react: ^18.0.0\n", "auto-created file");
   // No recorded patches also takes the fresh-serialise path.
   let unpatched = yaml_from("catalog:\n  react: ^18.0.0\n");
   assert_eq!(render(&unpatched), "catalog:\n  react: ^18.0.0\n", "existing file without patches");
+}
+
+const BOM: &str = "\u{FEFF}";
+
+/// Load yaml through the reader `Disk::from_workspace` uses.
+fn yaml_loaded_from_workspace(raw: &str) -> Result<crate::disk::YamlFile, DiskIoError> {
+  let mut io = MockDiskIo::new();
+  io.add_file("pnpm-workspace.yaml", raw.to_string());
+  Disk::from_workspace(&io, io.root()).map(|disk| disk.pnpm_workspace.expect("pnpm-workspace.yaml should be loaded"))
+}
+
+#[test]
+fn yaml_with_byte_order_mark_keeps_it_and_changes_only_the_added_line_on_render() {
+  let body = "packages:\n  - \"packages/*\"\ncatalog:\n  react: ^18.0.0\n";
+  let mut yaml = yaml_loaded_from_workspace(&format!("{BOM}{body}")).unwrap_or_else(|err| panic!("BOM-prefixed yaml must load: {err:?}"));
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "lodash", &Specifier::new("^4.0.0"));
+  assert_eq!(render(&yaml), format!("{BOM}{body}  lodash: ^4.0.0\n"));
+}
+
+#[test]
+fn comment_only_yaml_gets_new_block_after_the_comment() {
+  let mut yaml = yaml_from("# my workspace\n");
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
+  let out = render(&yaml);
+  assert_eq!(out, "# my workspace\ncatalog:\n  react: ^18.0.0\n");
+}
+
+#[test]
+fn comment_only_crlf_yaml_gets_crlf_on_every_added_line() {
+  let mut yaml = yaml_from("# c\r\n");
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
+  assert_eq!(render(&yaml), "# c\r\ncatalog:\r\n  react: ^18.0.0\r\n");
+}
+
+#[test]
+fn yaml_with_only_a_document_start_or_directive_gets_new_block_after_it() {
+  for raw in ["---\n", "%YAML 1.2\n---\n"] {
+    let mut yaml = yaml_from(raw);
+    insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
+    assert_eq!(render(&yaml), format!("{raw}catalog:\n  react: ^18.0.0\n"), "{raw:?}");
+  }
+}
+
+#[test]
+fn render_refuses_text_which_does_not_hold_the_edits() {
+  // Removing a key which is not written leaves the text holding react
+  let mut yaml = yaml_from("catalog:\n  react: ^18.0.0\n");
+  yaml.contents = yaml_serde::Value::Mapping(yaml_serde::Mapping::new());
+  yaml.patches.push(PendingYamlOp::Remove {
+    segments: vec!["catalog".to_string(), "vue".to_string()],
+  });
+  let result = render_yaml_bytes(&yaml);
+  assert!(matches!(result, Err(DiskIoError::YamlNotReadBack)), "{result:?}");
 }
 
 #[test]
@@ -632,10 +873,11 @@ fn indent_override_noops_on_existing_yaml() {
   // Drive the public write helper with a 2-space override.
   // Add a patch so the yamlpatch path runs.
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   // Write into the mock so we can read back.
   yaml.filepath = io.root().join("pnpm.yaml");
-  crate::disk::write_yaml_file(&mut yaml, &io, Some("  ")).expect("write must succeed");
+  let bytes = crate::disk::render_yaml_bytes(&yaml).expect("render must succeed");
+  crate::disk::write_rendered_yaml_file(&mut yaml, &io, Some("  "), &bytes).expect("write must succeed");
   let written = io.written_text(&yaml.filepath).expect("yaml was written");
   assert!(
     written.contains("    react: ^18.0.0"),
@@ -649,10 +891,11 @@ fn indent_override_applies_to_fresh_yaml() {
   // applied to the fresh-serialized output.
   let mut yaml = empty_yaml_file(PathBuf::from("/test/pnpm-workspace.yaml"));
   let specifier = Specifier::new("^18.0.0");
-  insert_catalog_definition(&mut yaml, "default", "react", &specifier);
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &specifier);
   let io = MockDiskIo::new();
   yaml.filepath = io.root().join("pnpm.yaml");
-  crate::disk::write_yaml_file(&mut yaml, &io, Some("    ")).expect("write must succeed");
+  let bytes = crate::disk::render_yaml_bytes(&yaml).expect("render must succeed");
+  crate::disk::write_rendered_yaml_file(&mut yaml, &io, Some("    "), &bytes).expect("write must succeed");
   let written = io.written_text(&yaml.filepath).expect("yaml was written");
   // yaml_serde's to_string respects the `formatting.indent` we set —
   // it actually uses 2 spaces by default, so the assertion targets
@@ -662,7 +905,7 @@ fn indent_override_applies_to_fresh_yaml() {
   // through (the indent on disk for fresh files is the yaml_serde
   // default of 2 spaces — but the formatting struct should reflect
   // what the user asked for so future render passes can honour it).
-  // The contract under test: write_yaml_file rewrites file.formatting
+  // The contract under test: write_rendered_yaml_file rewrites file.formatting
   // for the empty-raw branch.
   assert_eq!(yaml.formatting.indent, "    ", "formatting.indent updated for fresh file");
   // Output is non-empty and contains the inserted dep.
@@ -674,7 +917,7 @@ fn yamlpatch_remove_last_dep_prunes_default_block() {
   // T9: removing the only dep also prunes the empty parent.
   let raw = "catalog:\n  react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
-  remove_catalog_definition(&mut yaml, "default", "react");
+  remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   let out = render(&yaml);
   assert!(!out.contains("react"), "react gone:\n{out}");
   assert!(!out.contains("catalog:"), "empty catalog block pruned:\n{out}");
@@ -686,7 +929,7 @@ fn yamlpatch_remove_last_dep_prunes_named_catalog_and_catalogs() {
   // named catalog AND the surrounding `catalogs:` parent.
   let raw = "catalogs:\n  legacy:\n    react: ^16.0.0\n";
   let mut yaml = yaml_from(raw);
-  remove_catalog_definition(&mut yaml, "legacy", "react");
+  remove_from_block(&mut yaml, &["catalogs".to_string(), "legacy".to_string()], "react");
   let out = render(&yaml);
   assert!(!out.contains("react"), "react gone:\n{out}");
   assert!(!out.contains("legacy"), "empty legacy catalog pruned:\n{out}");
@@ -699,7 +942,7 @@ fn yamlpatch_remove_sole_flow_dep_prunes_flow_parent() {
   // patch is what removes the emptied `catalog:` key.
   let raw = "packages:\n  - 'apps/*'\ncatalog: {react: ^18.0.0}\n";
   let mut yaml = yaml_from(raw);
-  remove_catalog_definition(&mut yaml, "default", "react");
+  remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   let out = render(&yaml);
   assert!(!out.contains("react"), "react gone:\n{out}");
   assert!(!out.contains("catalog:"), "emptied flow catalog pruned:\n{out}");
@@ -710,7 +953,7 @@ fn yamlpatch_remove_sole_flow_dep_prunes_flow_parent() {
 fn yamlpatch_remove_sole_flow_dep_in_named_catalog_prunes_parents() {
   let raw = "catalogs:\n  legacy: {react: ^16.0.0}\n";
   let mut yaml = yaml_from(raw);
-  remove_catalog_definition(&mut yaml, "legacy", "react");
+  remove_from_block(&mut yaml, &["catalogs".to_string(), "legacy".to_string()], "react");
   let out = render(&yaml);
   assert!(!out.contains("react"), "react gone:\n{out}");
   assert!(!out.contains("legacy"), "emptied flow catalog pruned:\n{out}");
@@ -723,7 +966,7 @@ fn yamlpatch_remove_keeps_unrelated_keys_when_block_parent_collapses() {
   // must not disturb the rest of the document.
   let raw = "packages:\n  - 'apps/*'\ncatalog:\n  react: ^18.0.0\n";
   let mut yaml = yaml_from(raw);
-  remove_catalog_definition(&mut yaml, "default", "react");
+  remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   let out = render(&yaml);
   assert_eq!(out, "packages:\n  - 'apps/*'\n", "only the catalog block is removed");
 }
@@ -733,7 +976,7 @@ fn yamlpatch_remove_preserves_neighbouring_comments() {
   // T8: remove a dep with siblings. Comments on sibling keys stay.
   let raw = "catalog:\n  react: ^18.0.0 # to be removed\n  lodash: ^4.0.0 # keep me\n";
   let mut yaml = yaml_from(raw);
-  remove_catalog_definition(&mut yaml, "default", "react");
+  remove_from_block(&mut yaml, &["catalog".to_string()], "react");
   let out = render(&yaml);
   assert!(!out.contains("react"), "react line removed:\n{out}");
   assert!(out.contains("lodash: ^4.0.0 # keep me"), "lodash + comment preserved:\n{out}");
@@ -769,6 +1012,15 @@ fn json_view_returns_owned_eager() {
 }
 
 #[test]
+fn json_view_keeps_number_and_bool_keys_as_text() {
+  let yaml = yaml_from("catalogs:\n  18:\n    react: ^18.0.0\n  true:\n    vue: ^3.0.0\n");
+  assert_eq!(
+    json_view(&yaml),
+    json!({ "catalogs": { "18": { "react": "^18.0.0" }, "true": { "vue": "^3.0.0" } } })
+  );
+}
+
+#[test]
 fn detects_tab_indent_and_crlf_newline() {
   let formatting = detect_formatting("{\r\n\t\"a\": 1\r\n}\r\n");
   assert_eq!(formatting.indent, "\t");
@@ -777,7 +1029,7 @@ fn detects_tab_indent_and_crlf_newline() {
 
 #[test]
 fn detects_newline_by_strict_plurality_of_crlf_lf_and_cr() {
-  let cases: [(&str, &str, &str); 4] = [
+  let cases: [(&str, &str, &str); 5] = [
     ("cr only", "{\r  \"a\": 1\r}\r", "\r"),
     ("lf-cr pairs tie lf against cr", "{\n\r  \"a\": 1,\n\r  \"b\": 2\n\r}\n\r", "\n"),
     (
@@ -786,6 +1038,7 @@ fn detects_newline_by_strict_plurality_of_crlf_lf_and_cr() {
       "\r",
     ),
     ("empty", "", "\n"),
+    ("one crlf ties one cr", "{\r\n}\r", "\n"),
   ];
   for (name, raw, expected) in cases {
     assert_eq!(detect_formatting(raw).newline, expected, "{name}: {raw:?}");
@@ -810,6 +1063,14 @@ fn json_values_differ_is_order_aware_for_objects() {
 #[test]
 fn json_values_differ_detects_array_order_changes() {
   assert!(json_values_differ(&json!(["react", "vue"]), &json!(["vue", "react"])));
+  assert!(
+    json_values_differ(&json!(["react"]), &json!(["react", "vue"])),
+    "a longer array differs"
+  );
+  assert!(
+    json_values_differ(&json!([{ "a": 1, "b": 2 }]), &json!([{ "b": 2, "a": 1 }])),
+    "key order inside an array counts"
+  );
 }
 
 #[test]
@@ -818,13 +1079,10 @@ fn render_yaml_bytes_skips_a_remove_whose_route_no_longer_resolves() {
   // second Remove that still targets `catalog` no longer resolves. Per
   // `render_yaml_bytes`'s documented contract this is skipped, not an error.
   let mut yaml = yaml_from("catalog:\n  react: ^18.0.0\n");
-  yaml.patches.push(PendingYamlOp::Remove {
-    segments: vec!["catalog".to_string(), "react".to_string()],
-  });
+  assert!(remove_from_block(&mut yaml, &["catalog".to_string()], "react"));
   yaml.patches.push(PendingYamlOp::Remove {
     segments: vec!["catalog".to_string()],
   });
-  yaml.dirty = true;
   let result = render_yaml_bytes(&yaml);
   assert!(result.is_ok(), "dangling remove should be skipped, not error: {result:?}");
 }
@@ -835,7 +1093,8 @@ mod disk_ops {
     crate::{
       dependency::{DependencyType, Strategy},
       disk::{
-        DetectedFormatting, copy_expected_specifier_json, detect_formatting, get_pretty_json_bytes, has_prop, package_name, parse_json_file,
+        DetectedFormatting, copy_expected_specifier_json, detect_formatting, get_pretty_json_bytes, has_prop, package_name,
+        parse_json_file, remove_prop_and_emptied_parents,
       },
       instance::{FixableInstance, Instance, InstanceDescriptor},
       source::SourceKind,
@@ -862,9 +1121,12 @@ mod disk_ops {
     let specifier = Specifier::new(expected);
     let descriptor = InstanceDescriptor {
       dependency_type: std::rc::Rc::new(dep_type),
-      internal_name: name.to_string(),
+      internal_name: name.into(),
       is_local_dependency: false,
-      name: name.to_string(),
+      override_exemption: None,
+      key: name.into(),
+      name: name.into(),
+      write_pointer: None,
       source_idx: SourceIdx(0),
       specifier: Specifier::new("0.0.0"), // ignored — overridden by mark_fixable below
     };
@@ -1069,6 +1331,14 @@ mod disk_ops {
   }
 
   #[test]
+  fn remove_prop_keeps_the_order_of_the_other_keys() {
+    let mut file = file_from_raw("{\"name\": \"pkg\", \"dependencies\": {\"a\": \"1\", \"banned\": \"1\", \"c\": \"1\", \"d\": \"1\"}}");
+    remove_prop(&mut file, "/dependencies", "banned");
+    let deps = file.contents.pointer("/dependencies").unwrap().as_object().unwrap();
+    assert_eq!(deps.keys().collect::<Vec<_>>(), ["a", "c", "d"]);
+  }
+
+  #[test]
   fn remove_prop_does_not_mark_dirty_when_key_missing() {
     let mut file = file_from_raw("{\"name\": \"pkg\", \"dependencies\": {\"react\": \"17.0.0\"}}");
     remove_prop(&mut file, "/dependencies", "lodash");
@@ -1085,6 +1355,54 @@ mod disk_ops {
   }
 
   #[test]
+  fn remove_prop_and_emptied_parents_prunes_up_to_the_kept_object() {
+    for (before, pointer, after, dirty) in [
+      (json!({"overrides": {"a": "1"}}), "/overrides/a", json!({"overrides": {}}), true),
+      (
+        json!({"overrides": {"a": {"b": {"c": "1"}}}}),
+        "/overrides/a/b/c",
+        json!({"overrides": {}}),
+        true,
+      ),
+      (
+        json!({"overrides": {"x": "1", "a": {"b": {"c": "1"}, "d": "1"}, "z": "1"}}),
+        "/overrides/a/b/c",
+        json!({"overrides": {"x": "1", "a": {"d": "1"}, "z": "1"}}),
+        true,
+      ),
+      (
+        json!({"overrides": {"foo": {".": "1", "bar": "2"}}}),
+        "/overrides/foo/.",
+        json!({"overrides": {"foo": {"bar": "2"}}}),
+        true,
+      ),
+      (
+        json!({"overrides": {"@s/qar": {"@s/zoo": "1"}}}),
+        "/overrides/@s~1qar/@s~1zoo",
+        json!({"overrides": {}}),
+        true,
+      ),
+      (
+        json!({"overrides": {"a~b": {"c": "1"}}}),
+        "/overrides/a~0b/c",
+        json!({"overrides": {}}),
+        true,
+      ),
+      (
+        json!({"overrides": {"a": {"c": "1"}}}),
+        "/overrides/a/missing",
+        json!({"overrides": {"a": {"c": "1"}}}),
+        false,
+      ),
+    ] {
+      let mut file = file_from_raw(&before.to_string());
+      remove_prop_and_emptied_parents(&mut file, pointer, "/overrides");
+      assert_eq!(file.contents.to_string(), after.to_string(), "{pointer}");
+      assert_eq!(file.dirty, dirty, "{pointer}");
+    }
+  }
+
+  #[test]
   fn copy_expected_specifier_versions_by_name() {
     let mut file = file_from_raw("{\"name\": \"pkg\", \"dependencies\": {\"react\": \"17.0.0\"}}");
     let dep_type = DependencyType {
@@ -1093,7 +1411,7 @@ mod disk_ops {
       path: "/dependencies".to_string(),
       strategy: Strategy::VersionsByName,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("react", dep_type, "18.0.0");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1110,7 +1428,7 @@ mod disk_ops {
       path: "/dependencies".to_string(),
       strategy: Strategy::VersionsByName,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("@scope/lib", dep_type, "2.0.0");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1128,7 +1446,7 @@ mod disk_ops {
       path: "/config/custom/dependencies".to_string(),
       strategy: Strategy::VersionsByName,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("@scope/lib", dep_type, "2.0.0");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1146,7 +1464,7 @@ mod disk_ops {
       path: "/dependencies".to_string(),
       strategy: Strategy::VersionsByName,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("react", dep_type, "18.0.0");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1162,7 +1480,7 @@ mod disk_ops {
       path: "/version".to_string(),
       strategy: Strategy::NameAndVersionProps,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("pkg", dep_type, "2.0.0");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1179,7 +1497,7 @@ mod disk_ops {
       path: "/packageManager".to_string(),
       strategy: Strategy::NamedVersionString,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("pnpm", dep_type, "8.0.0");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1196,7 +1514,7 @@ mod disk_ops {
       path: "/engines/node".to_string(),
       strategy: Strategy::UnnamedVersionString,
       source: SourceKind::PackageJson,
-      is_catalog_definition: false,
+      catalog: None,
     };
     let instance = make_instance("node", dep_type, ">=18");
     copy_expected_specifier_json(&mut file, &instance);
@@ -1288,7 +1606,7 @@ fn write_dirty_writes_only_dirty_files_and_resets_flags() {
   dirty.filepath = io.root().join("dirty/package.json");
   dirty.dirty = true;
   let mut yaml = empty_yaml_file(io.root().join("pnpm-workspace.yaml"));
-  insert_catalog_definition(&mut yaml, "default", "react", &Specifier::new("^18.0.0"));
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
   let mut disk = Disk {
     cwd: PathBuf::from("/test"),
     lerna_json: None,
@@ -1296,6 +1614,8 @@ fn write_dirty_writes_only_dirty_files_and_resets_flags() {
     package_json_root_idx: None,
     package_manager: None,
     pnpm_workspace: Some(yaml),
+    yarn_flavour: None,
+    yarnrc: None,
   };
   disk.write_dirty(&io, None).expect("write must succeed");
   assert!(
@@ -1312,10 +1632,9 @@ fn write_dirty_writes_only_dirty_files_and_resets_flags() {
 }
 
 #[test]
-fn write_dirty_writes_every_file_it_can_and_names_each_which_failed() {
+fn write_dirty_writes_every_package_json_it_can_and_names_each_which_failed() {
   let mut io = MockDiskIo::new();
   io.fail_write_at("b/package.json");
-  io.fail_write_at("pnpm-workspace.yaml");
   let dirty_package_json = |dir: &str| {
     let mut file = json_file_from_value(json!({ "name": dir }));
     file.filepath = io.root().join(dir).join("package.json");
@@ -1323,7 +1642,7 @@ fn write_dirty_writes_every_file_it_can_and_names_each_which_failed() {
     file
   };
   let mut yaml = empty_yaml_file(io.root().join("pnpm-workspace.yaml"));
-  insert_catalog_definition(&mut yaml, "default", "react", &Specifier::new("^18.0.0"));
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^18.0.0"));
   let mut disk = Disk {
     cwd: PathBuf::from("/test"),
     lerna_json: None,
@@ -1331,6 +1650,8 @@ fn write_dirty_writes_every_file_it_can_and_names_each_which_failed() {
     package_json_root_idx: None,
     package_manager: None,
     pnpm_workspace: Some(yaml),
+    yarn_flavour: None,
+    yarnrc: None,
   };
   let err = disk
     .write_dirty(&io, None)
@@ -1345,15 +1666,62 @@ fn write_dirty_writes_every_file_it_can_and_names_each_which_failed() {
     err.contains(&b.display().to_string()),
     "error must name the failed file, got: {err}"
   );
+  assert!(io.written_text(&yaml_path).is_some(), "writable yaml written");
   assert!(
-    err.contains(&yaml_path.display().to_string()),
-    "error must name the failed yaml, got: {err}"
+    !err.contains(&yaml_path.display().to_string()),
+    "error must not name the written yaml, got: {err}"
   );
   assert!(
     !err.contains(&a.display().to_string()),
     "error must not name a written file, got: {err}"
   );
   assert!(err.contains("permission denied"), "error must keep the cause, got: {err}");
+}
+
+/// Enough dirty files that they are written on several threads
+#[test]
+fn write_dirty_writes_many_files_and_reports_failures_in_file_order() {
+  const FILES: usize = 200;
+  let failing = [3usize, 57, 58, 199];
+  let mut io = MockDiskIo::new();
+  for i in failing {
+    io.fail_write_at(&format!("p{i}/package.json"));
+  }
+  let package_json_files: Vec<_> = (0..FILES)
+    .map(|i| {
+      let mut file = json_file_from_value(json!({ "name": format!("p{i}") }));
+      file.filepath = io.root().join(format!("p{i}")).join("package.json");
+      // Every fifth file has nothing to write
+      file.dirty = !i.is_multiple_of(5);
+      file
+    })
+    .collect();
+  let mut disk = Disk {
+    cwd: PathBuf::from("/test"),
+    lerna_json: None,
+    package_json_files,
+    package_json_root_idx: None,
+    package_manager: None,
+    pnpm_workspace: None,
+    yarn_flavour: None,
+    yarnrc: None,
+  };
+  let errors = disk.write_dirty(&io, None).expect_err("failed writes must be an error");
+  let failed_paths: Vec<PathBuf> = errors.0.iter().map(|error| error.path.clone()).collect();
+  let expected_failed_paths: Vec<PathBuf> = failing.iter().map(|i| disk.package_json_files[*i].filepath.clone()).collect();
+  assert_eq!(failed_paths, expected_failed_paths, "errors are in file order");
+  for (i, file) in disk.package_json_files.iter().enumerate() {
+    let was_dirty = !i.is_multiple_of(5);
+    let fails = failing.contains(&i);
+    match io.written_text(&file.filepath) {
+      Some(written) => {
+        assert!(was_dirty && !fails, "p{i} should not have been written");
+        assert_eq!(written, format!("{{\n  \"name\": \"p{i}\"\n}}\n"), "p{i} holds its own contents");
+      }
+      None => assert!(!was_dirty || fails, "p{i} should have been written"),
+    }
+    assert_eq!(file.dirty, fails, "only a file which failed to write is still dirty (p{i})");
+  }
 }
 
 #[test]
@@ -1366,4 +1734,807 @@ fn write_json_file_keeps_crlf_on_every_line_of_a_package_json() {
   let written = io.written_text(&path).expect("dirty file written");
   assert!(written.contains("\"react\": \"18.0.0\""), "edit applied:\n{written:?}");
   assert_all_breaks_are_crlf(&written, 10);
+}
+
+mod walk {
+  use {
+    crate::disk::{
+      DiskIo, LiveDiskIo, PackageJsonRead, read_package_jsons,
+      walk::{WalkedEntry, sort_into_walk_order, walk_builder, walk_in_parallel, walk_sequentially},
+      walk_scope::WalkScope,
+    },
+    std::{
+      fs,
+      path::{Path, PathBuf},
+      sync::Arc,
+    },
+  };
+
+  fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(name)
+  }
+
+  fn builder(root: &Path, patterns: &[&str]) -> (ignore::WalkBuilder, Arc<WalkScope>) {
+    let patterns: Vec<String> = patterns.iter().map(|pattern| pattern.to_string()).collect();
+    walk_builder(root, &patterns)
+  }
+
+  /// The same walk, entering every directory
+  fn unpruned(root: &Path, patterns: &[&str]) -> (ignore::WalkBuilder, Arc<WalkScope>) {
+    (builder(root, patterns).0, Arc::new(WalkScope::everything(root)))
+  }
+
+  fn seen(root: &Path, entries: &[(&str, bool)]) -> Vec<WalkedEntry> {
+    entries
+      .iter()
+      .map(|(path, is_json_file)| WalkedEntry {
+        path: root.join(path),
+        is_json_file: *is_json_file,
+      })
+      .collect()
+  }
+
+  #[test]
+  fn parallel_walk_yields_the_same_paths_in_the_same_order_as_the_sequential_walk() {
+    let cases: [(&str, &[&str]); 5] = [
+      ("fluid-framework", &["package.json", "**/package.json"]),
+      ("fluid-framework", &["packages/**/package.json", "!**/test/**"]),
+      (
+        "fluid-framework",
+        &["examples/*/*/package.json", "azure/**/package.json", "package.json"],
+      ),
+      ("the-repo", &["package.json", "apps/*/package.json", "libs/*/package.json"]),
+      ("issue-334", &["**/package.json"]),
+    ];
+    for (name, patterns) in cases {
+      let root = fixture(name);
+      let (builder, scope) = builder(&root, patterns);
+      let expected = walk_sequentially(&mut builder.clone(), &scope);
+      assert!(!expected.is_empty(), "{name} {patterns:?} should match files");
+      // Thread scheduling differs from run to run, the result must not
+      for attempt in 0..20 {
+        let actual = walk_in_parallel(&builder, &scope, &root, None).expect("walk without errors");
+        assert_eq!(actual, expected, "{name} {patterns:?} attempt {attempt}");
+      }
+    }
+  }
+
+  /// The path and contents of each file read, which must all have parsed
+  fn parsed(reads: Vec<PackageJsonRead>) -> Vec<(PathBuf, serde_json::Value)> {
+    reads
+      .into_iter()
+      .map(|read| match read {
+        PackageJsonRead::Parsed(file) => (file.filepath, file.contents),
+        other => panic!("expected every fixture file to parse, got {other:?}"),
+      })
+      .collect()
+  }
+
+  #[test]
+  fn reading_files_while_walking_returns_the_same_as_walking_and_then_reading() {
+    let io = LiveDiskIo::new();
+    let root = fixture("fluid-framework");
+    let patterns = ["package.json".to_string(), "**/package.json".to_string()];
+    let root_package_json = root.join("package.json");
+    let (mut builder, scope) = walk_builder(&root, &patterns);
+    let expected_paths = walk_sequentially(&mut builder, &scope);
+    let expected_reads = parsed(read_package_jsons(&io, &expected_paths, Some(&root_package_json)));
+    assert!(expected_paths.contains(&root_package_json), "the root is found");
+    assert_eq!(expected_reads.len(), expected_paths.len() - 1, "every file but the root is read");
+    // Thread scheduling differs from run to run, the result must not
+    for attempt in 0..10 {
+      let found = io.find_and_read_package_jsons(&root, &patterns, Some(&root_package_json));
+      assert_eq!(found.paths, expected_paths, "paths of attempt {attempt}");
+      assert_eq!(parsed(found.reads), expected_reads, "reads of attempt {attempt}");
+    }
+  }
+
+  #[test]
+  fn reading_files_while_walking_reads_every_file_when_none_is_excepted() {
+    let io = LiveDiskIo::new();
+    let root = fixture("the-repo");
+    let patterns = ["**/package.json".to_string()];
+    let found = io.find_and_read_package_jsons(&root, &patterns, None);
+    let read_paths: Vec<PathBuf> = parsed(found.reads).into_iter().map(|(path, _)| path).collect();
+    assert!(!found.paths.is_empty());
+    assert_eq!(read_paths, found.paths);
+  }
+
+  #[test]
+  fn parallel_walk_declines_when_the_root_cannot_be_read() {
+    let root = fixture("does-not-exist");
+    let (builder, scope) = builder(&root, &["**/package.json"]);
+    assert_eq!(walk_in_parallel(&builder, &scope, &root, None), None);
+  }
+
+  #[test]
+  fn files_are_ordered_depth_first_by_the_position_of_each_ancestor_among_its_siblings() {
+    let root = Path::new("/root");
+    // Entries of one directory are in listed order, but directories are
+    // interleaved as if read by different threads
+    let seen = seen(
+      root,
+      &[
+        ("zebra", false),
+        ("package.json", true),
+        ("apple", false),
+        ("apple/package.json", true),
+        ("zebra/nested", false),
+        ("zebra/package.json", true),
+        ("apple/README.md", false),
+        ("zebra/nested/package.json", true),
+      ],
+    );
+    let actual = sort_into_walk_order(root, &seen).expect("every ancestor was seen");
+    let expected: Vec<PathBuf> = [
+      "zebra/nested/package.json",
+      "zebra/package.json",
+      "package.json",
+      "apple/package.json",
+    ]
+    .iter()
+    .map(|path| root.join(path))
+    .collect();
+    assert_eq!(actual, expected);
+  }
+
+  #[test]
+  fn ordering_declines_when_an_ancestor_was_never_seen() {
+    let root = Path::new("/root");
+    let seen = seen(root, &[("package.json", true), ("orphan/package.json", true)]);
+    assert_eq!(sort_into_walk_order(root, &seen), None);
+  }
+
+  fn scope(patterns: &[&str]) -> WalkScope {
+    let patterns: Vec<String> = patterns.iter().map(|pattern| pattern.to_string()).collect();
+    WalkScope::new(Path::new("/root"), &patterns)
+  }
+
+  fn may_contain(scope: &WalkScope, dir: &str) -> bool {
+    scope.may_contain_matches(&Path::new("/root").join(dir))
+  }
+
+  #[test]
+  fn a_pattern_without_double_star_reaches_only_as_deep_as_it_is_long() {
+    let scope = scope(&["/package.json", "packages/*/package.json"]);
+    assert!(may_contain(&scope, "packages"));
+    assert!(may_contain(&scope, "packages/a"));
+    assert!(
+      !may_contain(&scope, "packages/a/src"),
+      "the pattern names a file two levels down, not three"
+    );
+    assert!(!may_contain(&scope, "docs"), "nothing matches outside packages");
+    assert!(!may_contain(&scope, "apps/a"));
+  }
+
+  #[test]
+  fn each_part_of_a_pattern_is_matched_against_one_directory_name() {
+    let scope = scope(&["apps/web-*/package.json", "libs/[ab]?/x/package.json"]);
+    assert!(may_contain(&scope, "apps/web-admin"));
+    assert!(!may_contain(&scope, "apps/api"));
+    assert!(may_contain(&scope, "libs/a1"));
+    assert!(may_contain(&scope, "libs/a1/x"));
+    assert!(!may_contain(&scope, "libs/c1"));
+    assert!(!may_contain(&scope, "libs/a1/y"));
+  }
+
+  #[test]
+  fn double_star_reaches_any_depth_from_where_it_appears() {
+    let scope = scope(&["packages/**/package.json"]);
+    assert!(may_contain(&scope, "packages"));
+    assert!(may_contain(&scope, "packages/a/b/c/d"));
+    assert!(!may_contain(&scope, "tools"));
+    assert!(may_contain(&self::scope(&["**/package.json"]), "anything/at/all"));
+  }
+
+  #[test]
+  fn an_exclude_of_everything_inside_a_directory_rules_it_out() {
+    let scope = scope(&[
+      "packages/**/package.json",
+      "!**/src/**/package.json",
+      "!**/dist/**/package.json",
+      "/package.json",
+    ]);
+    assert!(may_contain(&scope, "packages/a"));
+    assert!(!may_contain(&scope, "packages/a/src"));
+    assert!(!may_contain(&scope, "packages/a/dist"));
+    assert!(may_contain(&scope, "packages/a/test"));
+    assert!(may_contain(&scope, "packages/src-utils"), "only a directory called src is excluded");
+    assert!(!may_contain(&scope, "src"), "nothing includes it in the first place");
+  }
+
+  #[test]
+  fn an_exclude_does_not_rule_out_a_directory_a_later_include_reaches() {
+    let scope = scope(&[
+      "packages/**/package.json",
+      "!**/src/**/package.json",
+      "packages/a/src/fixtures/*/package.json",
+    ]);
+    assert!(may_contain(&scope, "packages/a/src"), "the last pattern puts files in here back");
+    assert!(may_contain(&scope, "packages/a/src/fixtures"));
+    assert!(!may_contain(&scope, "packages/b/src"), "the last pattern cannot reach in here");
+  }
+
+  #[test]
+  fn an_exclude_does_not_rule_out_files_with_another_name() {
+    let scope = scope(&["packages/**/package.json", "packages/**/deno.json", "!**/src/**/package.json"]);
+    assert!(may_contain(&scope, "packages/a/src"), "a deno.json in here is still included");
+  }
+
+  #[test]
+  fn an_exclude_before_the_include_does_not_rule_anything_out() {
+    let scope = scope(&["!**/src/**/package.json", "packages/**/package.json"]);
+    assert!(may_contain(&scope, "packages/a/src"), "the include comes last and wins");
+  }
+
+  #[test]
+  fn nothing_is_ruled_out_when_a_pattern_is_not_understood() {
+    for patterns in [
+      &["package.json"][..],
+      &["packages/{a,b}/package.json"],
+      &["packages/*/"],
+      &["!**/src/**/package.json"],
+      &[],
+    ] {
+      let scope = scope(patterns);
+      assert!(may_contain(&scope, "docs"), "{patterns:?}");
+      assert!(may_contain(&scope, "packages/a/src"), "{patterns:?}");
+    }
+  }
+
+  /// A throwaway tree with a package.json and a deno.json in every directory
+  struct Tree(PathBuf);
+
+  impl Tree {
+    fn new(name: &str) -> Self {
+      let root = std::env::temp_dir().join(format!("synopkg-walk-{name}-{}", std::process::id()));
+      let _ = fs::remove_dir_all(&root);
+      let dirs = [
+        "",
+        "packages",
+        "packages/a",
+        "packages/a/src",
+        "packages/a/src/fixtures",
+        "packages/a/src/fixtures/one",
+        "packages/a/dist",
+        "packages/a/test",
+        "packages/b",
+        "packages/b/src",
+        "packages/b/lib",
+        "packages/b/lib/deep",
+        "packages/src",
+        "apps",
+        "apps/web-admin",
+        "apps/web-admin/src",
+        "apps/api",
+        "docs",
+        "docs/src",
+        "tools",
+        "tools/build",
+        "tools/build/src",
+        "node_modules",
+        "node_modules/x",
+      ];
+      for dir in dirs {
+        fs::create_dir_all(root.join(dir)).expect("create dir");
+        for file in ["package.json", "deno.json", "notes.txt"] {
+          fs::write(root.join(dir).join(file), "{}").expect("write file");
+        }
+      }
+      // Canonical, as the walk reports paths under it
+      Self(root.canonicalize().expect("canonical root"))
+    }
+  }
+
+  impl Drop for Tree {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  #[test]
+  fn skipping_directories_never_changes_what_is_found() {
+    let tree = Tree::new("equivalence");
+    let root = &tree.0;
+    let pattern_sets: [&[&str]; 16] = [
+      &["/package.json", "packages/*/package.json"],
+      &["packages/**/package.json"],
+      &["**/package.json"],
+      &[
+        "packages/**/package.json",
+        "!**/src/**/package.json",
+        "!**/dist/**/package.json",
+        "/package.json",
+      ],
+      &[
+        "packages/**/package.json",
+        "!**/src/**/package.json",
+        "packages/a/src/fixtures/*/package.json",
+      ],
+      &["packages/**/package.json", "packages/**/deno.json", "!**/src/**/package.json"],
+      &["!**/src/**/package.json", "packages/**/package.json"],
+      &["apps/web-*/package.json", "tools/*/src/package.json"],
+      &["apps/**/package.json", "!apps/api/package.json"],
+      &["packages/*/package.json", "!packages/b/package.json", "/package.json"],
+      &["**/package.json", "!**/lib/**/package.json", "!docs/**/package.json"],
+      &["packages/*/*/package.json", "!**/test/**/package.json"],
+      &["package.json"],
+      &["packages/{a,b}/package.json"],
+      &["packages/**/*.json", "!**/src/**/package.json"],
+      &[
+        "packages/a/**/package.json",
+        "!packages/a/src/**/package.json",
+        "packages/a/src/package.json",
+      ],
+    ];
+    for patterns in pattern_sets {
+      let (mut everywhere, everything) = unpruned(root, patterns);
+      let expected = walk_sequentially(&mut everywhere, &everything);
+      let (mut pruned, scope) = builder(root, patterns);
+      assert_eq!(walk_sequentially(&mut pruned, &scope), expected, "sequential walk of {patterns:?}");
+      for attempt in 0..5 {
+        let actual = walk_in_parallel(&pruned, &scope, root, None).expect("walk without errors");
+        assert_eq!(actual, expected, "parallel walk of {patterns:?}, attempt {attempt}");
+      }
+    }
+  }
+
+  #[test]
+  fn directories_which_cannot_hold_a_match_are_not_entered() {
+    let tree = Tree::new("pruning");
+    let root = &tree.0;
+    let (_, scope) = builder(root, &["packages/**/package.json", "!**/src/**/package.json", "/package.json"]);
+    for (dir, entered) in [
+      ("packages", true),
+      ("packages/a", true),
+      ("packages/a/test", true),
+      ("packages/a/src", false),
+      ("packages/b/src", false),
+      ("packages/src", false),
+      ("docs", false),
+      ("apps", false),
+      ("tools", false),
+    ] {
+      assert_eq!(scope.may_contain_matches(&root.join(dir)), entered, "{dir}");
+    }
+  }
+}
+
+/// These run the `node` on the `PATH`, as the tests of JavaScript config
+/// files in `tests/` do.
+mod nodejs {
+  use {
+    crate::disk::{DiskIo, LiveDiskIo, NodeJsError},
+    std::{
+      path::Path,
+      time::{Duration, Instant},
+    },
+  };
+
+  /// What the script which loads a config file prints for `value`
+  const PRINT_OK: &str = "console.log(JSON.stringify({ _tag: 'Ok', value: JSON.stringify({ indent: '    ' }), source: 'import' }));";
+  const OK_LINE: &str = "{\"_tag\":\"Ok\",\"value\":\"{\\\"indent\\\":\\\"    \\\"}\",\"source\":\"import\"}\n";
+
+  fn eval(script: &str) -> Result<String, NodeJsError> {
+    LiveDiskIo::new().exec_node_command(Path::new(env!("CARGO_MANIFEST_DIR")), &["--eval", script])
+  }
+
+  #[test]
+  fn a_result_is_returned_as_node_printed_it() {
+    assert_eq!(eval(PRINT_OK).unwrap(), OK_LINE);
+  }
+
+  #[test]
+  fn a_result_is_returned_without_waiting_for_node_to_exit() {
+    // Node.js would run this for a minute
+    let script = format!("{PRINT_OK} setTimeout(() => {{}}, 60000);");
+    let start = Instant::now();
+    assert_eq!(eval(&script).unwrap(), OK_LINE);
+    assert!(start.elapsed() < Duration::from_secs(30), "took {:?}", start.elapsed());
+  }
+
+  #[test]
+  fn a_result_is_returned_whatever_node_would_have_done_next() {
+    let script = format!("{PRINT_OK} setTimeout(() => {{ console.log('more'); process.exit(3); }}, 500);");
+    assert_eq!(eval(&script).unwrap(), OK_LINE);
+  }
+
+  #[test]
+  fn a_result_longer_than_a_pipe_holds_is_returned_whole() {
+    let script = "console.log(JSON.stringify({ _tag: 'Ok', value: 'x'.repeat(300000), source: 'import' }));";
+    let stdout = eval(script).unwrap();
+    assert_eq!(
+      stdout.len(),
+      "{\"_tag\":\"Ok\",\"value\":\"\",\"source\":\"import\"}\n".len() + 300_000
+    );
+    assert!(stdout.ends_with("\",\"source\":\"import\"}\n"));
+  }
+
+  #[test]
+  fn all_output_is_returned_when_a_result_is_not_the_first_line() {
+    let script = format!("console.log('loading'); {PRINT_OK} console.log('done');");
+    assert_eq!(eval(&script).unwrap(), format!("loading\n{OK_LINE}done\n"));
+  }
+
+  #[test]
+  fn an_error_result_waits_for_node_to_exit() {
+    let script = "console.log(JSON.stringify({ _tag: 'Err', importError: 'a', requireError: 'b' })); console.log('after');";
+    assert_eq!(
+      eval(script).unwrap(),
+      "{\"_tag\":\"Err\",\"importError\":\"a\",\"requireError\":\"b\"}\nafter\n"
+    );
+  }
+
+  #[test]
+  fn no_output_is_an_empty_string() {
+    assert_eq!(eval("").unwrap(), "");
+  }
+
+  #[test]
+  fn a_failure_before_any_result_reports_stderr() {
+    match eval("console.error('it broke'); process.exit(2);") {
+      Err(NodeJsError::ProcessFailed(stderr)) => assert_eq!(stderr, "it broke\n"),
+      other => panic!("expected ProcessFailed, got {other:?}"),
+    }
+  }
+
+  #[test]
+  fn a_failure_after_other_output_reports_stderr() {
+    let script = format!("console.log('loading'); {PRINT_OK} console.error('it broke'); process.exit(2);");
+    match eval(&script) {
+      Err(NodeJsError::ProcessFailed(stderr)) => assert_eq!(stderr, "it broke\n"),
+      other => panic!("expected ProcessFailed, got {other:?}"),
+    }
+  }
+
+  #[test]
+  fn a_node_too_old_for_typescript_is_recognised() {
+    match eval("console.error('bad option: --experimental-strip-types'); process.exit(9);") {
+      Err(NodeJsError::CannotStripTypes) => {}
+      other => panic!("expected CannotStripTypes, got {other:?}"),
+    }
+  }
+
+  #[test]
+  fn node_does_not_read_the_input_of_synopkg() {
+    // Ends at once if stdin is closed, and never if it were inherited open
+    let script = "process.stdin.on('data', () => {}); process.stdin.on('end', () => console.log('closed'));";
+    assert_eq!(eval(script).unwrap(), "closed\n");
+  }
+}
+
+/// Records `op` as production edits do: the patch and the same change to `contents`,
+/// so the render reads back as `contents`.
+fn push_patch(yaml: &mut crate::disk::YamlFile, op: PendingYamlOp) {
+  fn mapping_at<'a>(value: &'a mut yaml_serde::Value, segments: &[String]) -> &'a mut yaml_serde::Mapping {
+    segments
+      .iter()
+      .fold(value, |value, segment| value.get_mut(segment.as_str()).expect("segment exists"))
+      .as_mapping_mut()
+      .expect("a mapping")
+  }
+  match &op {
+    PendingYamlOp::Replace { segments, value } => {
+      let (key, parent) = segments.split_last().expect("a key");
+      mapping_at(&mut yaml.contents, parent).insert(key.clone().into(), value.clone());
+    }
+    PendingYamlOp::Add { segments, key, value } => {
+      mapping_at(&mut yaml.contents, segments).insert(key.clone().into(), value.clone());
+    }
+    PendingYamlOp::Remove { segments } => {
+      let (key, parent) = segments.split_last().expect("a key");
+      mapping_at(&mut yaml.contents, parent).remove(key.as_str());
+    }
+  }
+  yaml.patches.push(op);
+}
+
+#[test]
+fn render_yaml_bytes_replaces_and_removes_any_mapping_key_as_written() {
+  let keys = [
+    ("zoo:prod", "zoo:prod"),
+    ("zoo:prod", "\"zoo:prod\""),
+    ("qar>zoo:dev", "'qar>zoo:dev'"),
+    ("a: b", "'a: b'"),
+    ("a:", "\"a:\""),
+    (":a", ":a"),
+    ("a #b", "'a #b'"),
+    ("a#b", "a#b"),
+    ("a [b]", "a [b]"),
+    ("[a]", "\"[a]\""),
+    ("{a}", "'{a}'"),
+    ("a\"b", "a\"b"),
+    ("a\"b", "\"a\\\"b\""),
+    ("a'b", "'a''b'"),
+    ("a\\b", "\"a\\\\b\""),
+    ("@scope/zoo@^1", "\"@scope/zoo@^1\""),
+    ("a|b", "a|b"),
+    ("*a", "'*a'"),
+    ("a b", "a b"),
+    ("-a", "-a"),
+    ("?a", "\"?a\""),
+  ];
+  for (key, written) in keys {
+    let raw = format!("overrides:\n  {written}: 0.8.0 # note\n  keep: 1.0.0\n");
+    let segments = vec!["overrides".to_string(), key.to_string()];
+    let mut replaced = yaml_from(&raw);
+    push_patch(
+      &mut replaced,
+      PendingYamlOp::Replace {
+        segments: segments.clone(),
+        value: yaml_serde::Value::String("^1.0.0".to_string()),
+      },
+    );
+    assert_eq!(
+      render(&replaced),
+      format!("overrides:\n  {written}: ^1.0.0 # note\n  keep: 1.0.0\n"),
+      "replace {key:?} written as {written}"
+    );
+    let mut removed = yaml_from(&raw);
+    push_patch(&mut removed, PendingYamlOp::Remove { segments });
+    assert_eq!(
+      render(&removed),
+      "overrides:\n  keep: 1.0.0\n",
+      "remove {key:?} written as {written}"
+    );
+  }
+}
+
+#[test]
+fn render_yaml_bytes_adds_any_mapping_key_as_valid_yaml() {
+  for key in [
+    "zoo:prod",
+    "qar>zoo:dev",
+    "a: b",
+    "a:",
+    "a #b",
+    "[a]",
+    "{a}",
+    "a\"b",
+    "a'b",
+    "a\\b",
+    "@scope/zoo",
+    "*a",
+    "-a",
+    "?a",
+    "- a",
+    "? a",
+  ] {
+    let mut yaml = yaml_from("overrides:\n  keep: 1.0.0\n");
+    push_patch(
+      &mut yaml,
+      PendingYamlOp::Add {
+        segments: vec!["overrides".to_string()],
+        key: key.to_string(),
+        value: yaml_serde::Value::String("^1.0.0".to_string()),
+      },
+    );
+    let out = yaml_serde::from_str::<yaml_serde::Value>(&render(&yaml)).expect("output must be valid YAML");
+    assert_eq!(
+      out["overrides"][key],
+      yaml_serde::Value::String("^1.0.0".to_string()),
+      "add {key:?}"
+    );
+  }
+}
+
+#[test]
+fn render_yaml_bytes_replaces_an_alias_without_touching_its_anchor() {
+  let cases = [
+    (
+      "catalog:\n  react: &v 1.0.0\n  zoo: *v # note\n",
+      "catalog:\n  react: &v 1.0.0\n  zoo: 3.0.0 # note\n",
+    ),
+    ("catalog: {react: &v 1.0.0, zoo: *v}\n", "catalog: {react: &v 1.0.0, zoo: 3.0.0}\n"),
+    (
+      "catalog: {react: &v 1.0.0, zoo: *v, b: 2}\n",
+      "catalog: {react: &v 1.0.0, zoo: 3.0.0, b: 2}\n",
+    ),
+    (
+      "catalog: {react: &v 1.0.0, \"zoo\" : *v}\n",
+      "catalog: {react: &v 1.0.0, \"zoo\" : 3.0.0}\n",
+    ),
+  ];
+  for (raw, expected) in cases {
+    let mut yaml = yaml_from(raw);
+    push_patch(
+      &mut yaml,
+      PendingYamlOp::Replace {
+        segments: vec!["catalog".to_string(), "zoo".to_string()],
+        value: yaml_serde::Value::String("3.0.0".to_string()),
+      },
+    );
+    assert_eq!(render(&yaml), expected, "replace zoo in {raw:?}");
+  }
+}
+
+/// Adds a catalog entry to `raw` and renders it, returning the render result.
+fn render_after_adding_react(raw: &str) -> Result<Vec<u8>, DiskIoError> {
+  let mut yaml = parse_yaml_file(raw.to_string(), PathBuf::from("/test/pnpm-workspace.yaml")).expect("fixture must load");
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "react", &Specifier::new("^17.0.0"));
+  render_yaml_bytes(&yaml)
+}
+
+fn assert_render_refuses_instead_of_writing_unparseable_yaml(raw: &str) {
+  match render_after_adding_react(raw) {
+    Ok(bytes) => panic!("render must refuse, but returned {:?}", String::from_utf8_lossy(&bytes)),
+    Err(err) => {
+      let message = format!("{err:?} {err}");
+      let marker = raw.trim_matches(|c: char| c == '\u{FEFF}' || c.is_whitespace());
+      assert!(
+        marker.is_empty() || !message.contains(marker),
+        "error must not include the file contents: {message}"
+      );
+    }
+  }
+}
+
+#[test]
+fn render_refuses_edits_that_would_not_read_back() {
+  let double_bom = format!("{BOM}{BOM}packages:\n  - 'packages/*'\n");
+  for raw in ["null\n", "~\n", "---\n...\n", double_bom.as_str()] {
+    assert_render_refuses_instead_of_writing_unparseable_yaml(raw);
+  }
+  assert!(matches!(render_after_adding_react(&double_bom), Err(DiskIoError::YamlNotReadBack)));
+}
+
+const SECRET: &str = "SECRET-TOKEN-123";
+
+fn yarn_io(yarnrc: impl Into<Vec<u8>>) -> MockDiskIo {
+  let mut io = MockDiskIo::new();
+  io.add_file("yarn.lock", String::new());
+  io.add_bytes(".yarnrc.yml", &yarnrc.into());
+  io
+}
+
+/// Every way a `.yarnrc.yml` can be unreadable: (label, contents, key text
+/// which must not be quoted, phrase the error must contain).
+fn unreadable_yarnrcs() -> Vec<(&'static str, Vec<u8>, &'static str, &'static str)> {
+  let secret_key = "npmRegistries:\n  //r:SECRET-TOKEN-123@x: {}\n  //r:SECRET-TOKEN-123@x: {}\n";
+  vec![
+    (
+      "syntax error",
+      b"npmAuthToken: ok\ncatalog: [unclosed\n".to_vec(),
+      "npmAuthToken",
+      "not valid YAML at line",
+    ),
+    (
+      "tagged secret",
+      b"npmAuthToken: !!int SECRET-TOKEN-123\n".to_vec(),
+      "npmAuthToken",
+      "not valid YAML",
+    ),
+    (
+      "repeated key",
+      b"npmAuthToken: SECRET-TOKEN-123\nnpmAuthToken: other\n".to_vec(),
+      "npmAuthToken",
+      "not valid YAML",
+    ),
+    (
+      "repeated secret key",
+      secret_key.as_bytes().to_vec(),
+      "npmRegistries",
+      "not valid YAML",
+    ),
+    (
+      "non-UTF-8 byte",
+      b"# caf\xe9\nnpmAuthToken: SECRET-TOKEN-123\n".to_vec(),
+      "npmAuthToken",
+      "not valid UTF-8",
+    ),
+    (
+      "scalar catalog",
+      b"catalog: SECRET-TOKEN-123\n".to_vec(),
+      "SECRET",
+      "must map names to versions",
+    ),
+    (
+      "sequence entry",
+      b"catalog:\n  react: [x]\nnpmAuthToken: SECRET-TOKEN-123\n".to_vec(),
+      "npmAuthToken",
+      "must map names to versions",
+    ),
+  ]
+}
+
+#[test]
+fn invalid_yarnrc_is_not_reported_when_the_package_manager_is_not_yarn() {
+  let mut io = MockDiskIo::new();
+  io.add_file("pnpm-lock.yaml", "lockfileVersion: '6.0'\n".to_string());
+  io.add_file(".yarnrc.yml", "catalog: [unclosed\n".to_string());
+  assert!(Disk::from_workspace(&io, io.root()).is_ok());
+}
+
+#[test]
+fn debug_output_of_a_disk_with_a_yarnrc_omits_the_file_text() {
+  let io = yarn_io(format!("npmAuthToken: \"{SECRET}\"\ncatalog:\n  react: ^18.3.1\n"));
+  let disk = Disk::from_workspace(&io, io.root()).unwrap();
+  assert!(!format!("{disk:?}").contains(SECRET), "Debug of Disk leaked .yarnrc.yml");
+}
+
+#[tokio::test]
+async fn debug_output_of_a_context_with_a_yarnrc_omits_the_file_text() {
+  let ctx = TestBuilder::new()
+    .with_yarn_package_manager()
+    .with_text_file(".yarnrc.yml", &format!("npmAuthToken: \"{SECRET}\"\ncatalog:\n  react: ^18.3.1\n"))
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  assert!(
+    ctx.instances.iter().any(|instance| instance.id.contains(".yarnrc.yml")),
+    "the .yarnrc.yml must be loaded for this test to mean anything"
+  );
+  assert!(!format!("{ctx:?}").contains(SECRET), "Debug of Context leaked .yarnrc.yml");
+}
+
+#[test]
+fn unreadable_yarnrc_is_reported_by_name_without_quoting_the_file() {
+  for (label, contents, hidden_key, phrase) in unreadable_yarnrcs() {
+    let io = yarn_io(contents);
+    let err = Disk::from_workspace(&io, io.root()).expect_err("an unreadable .yarnrc.yml must be reported");
+    assert!(matches!(err, DiskIoError::YarnrcUnreadable { .. }), "[{label}] got {err:?}");
+    let display = format!("{err}");
+    let debug = format!("{err:?}");
+    assert!(display.contains(".yarnrc.yml"), "[{label}] Display must name the file: {display}");
+    assert!(display.contains(phrase), "[{label}] Display must contain {phrase:?}: {display}");
+    for (kind, text) in [("Display", &display), ("Debug", &debug)] {
+      assert!(!text.contains(SECRET), "[{label}] {kind} leaked the file: {text}");
+      assert!(!text.contains(hidden_key), "[{label}] {kind} quoted a key: {text}");
+    }
+  }
+}
+
+#[test]
+fn a_yarnrc_which_cannot_be_read_is_not_reported_as_invalid_utf8() {
+  let mut io = yarn_io("catalog:\n  react: ^18.3.1\n");
+  io.fail_read_at(".yarnrc.yml");
+  let display = Disk::from_workspace(&io, io.root())
+    .expect_err("an unreadable .yarnrc.yml must be reported")
+    .to_string();
+  assert!(display.contains(".yarnrc.yml could not be read"), "{display}");
+}
+
+#[tokio::test]
+async fn unreadable_yarnrc_aborts_the_command_without_quoting_the_file() {
+  for (label, contents, _, phrase) in unreadable_yarnrcs() {
+    let Ok(contents) = String::from_utf8(contents) else {
+      continue;
+    };
+    let result = TestBuilder::new()
+      .with_yarn_package_manager()
+      .with_text_file(".yarnrc.yml", &contents)
+      .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+      .try_run_with_updates()
+      .await;
+    let Err(err) = result else {
+      panic!("[{label}] an unreadable .yarnrc.yml must abort the command");
+    };
+    let text = format!("{err} {err:?}");
+    assert!(text.contains(phrase), "[{label}] error must contain {phrase:?}: {text}");
+    assert!(!text.contains(SECRET), "[{label}] the error leaked the file: {text}");
+  }
+}
+
+#[test]
+fn invalid_pnpm_workspace_yaml_keeps_the_generic_yaml_error() {
+  let mut io = MockDiskIo::new();
+  io.add_file("pnpm-workspace.yaml", "catalogs:\n  tooling: [\n".to_string());
+  let err = Disk::from_workspace(&io, io.root()).unwrap_err();
+  assert!(matches!(err, DiskIoError::YamlParse(_)), "got {err:?}");
+  assert!(
+    !format!("{err}").contains(".yarnrc.yml"),
+    "pnpm error must not mention .yarnrc.yml: {err}"
+  );
+}
+
+#[test]
+fn insert_dep_name_with_whitespace_does_not_edit_a_numeric_key() {
+  let mut yaml = yaml_from("catalog:\n  1: x\n");
+  insert_catalog_definition(&mut yaml, &CatalogName::Default, "1 ", &Specifier::new("^18.0.0"));
+  assert_eq!(yaml.patches.len(), 1, "exactly one patch expected");
+  assert!(
+    matches!(&yaml.patches[0], PendingYamlOp::Add { key, .. } if key == "1 "),
+    "expected an Add of the key \"1 \", got {:?}",
+    yaml.patches[0]
+  );
 }

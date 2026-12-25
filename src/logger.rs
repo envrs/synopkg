@@ -1,7 +1,39 @@
+//! Everything synopkg prints to stderr goes through here.
+//!
+//! Three things are layered on the `log` crate and `env_logger`:
+//!
+//! - **Levels** (this file). `--log-levels` chooses any set of levels, not a threshold, so `init` installs a format which prints a record
+//!   only if its level is in `LOG_LEVELS`, and `configure` fills that in once the command line has been read.
+//! - **Report lines** (`report_lines`). The lines of a report are printed with `info_line!`. While a `Batch` is alive they are held back
+//!   and written together, which is far quicker than a write for each.
+//! - **Worker lines** (`worker_lines`). Only the main thread writes. What other threads log is kept, and printed in a fixed order when the
+//!   main thread calls `print_worker_lines`, so that output never depends on which thread was quicker.
+//!
+//! Colours and links are removed by the logger when stderr is not a
+//! terminal; `strips_ansi` says so, which lets callers not produce them.
+
 use {
   crate::cli::Cli,
   log::LevelFilter,
-  std::sync::atomic::{AtomicU8, Ordering},
+  std::{
+    sync::{
+      OnceLock,
+      atomic::{AtomicBool, AtomicU8, Ordering},
+    },
+    thread::{self, ThreadId},
+  },
+};
+
+#[cfg(test)]
+#[path = "logger_test.rs"]
+mod logger_test;
+mod report_lines;
+mod worker_lines;
+
+pub(crate) use report_lines::info_line;
+pub use {
+  report_lines::{batch, print_info_line},
+  worker_lines::{discard_worker_lines, print_worker_lines},
 };
 
 /// Bitmask flags for each log level
@@ -42,27 +74,78 @@ pub fn init() {
 /// anything else. The format closure reads LOG_LEVELS on every log call.
 #[cfg(not(test))]
 pub fn init() {
-  use {colored::Colorize, env_logger::Builder, log::Level, std::io::Write};
+  use {env_logger::Builder, std::io::Write};
   Builder::new()
     .filter_level(LevelFilter::Trace)
     .format(move |buf, record| {
-      let mask = LOG_LEVELS.load(Ordering::Relaxed);
-      let level = record.level();
-      if level == Level::Error && mask & ERROR_BIT != 0 {
-        writeln!(buf, "{}", format!("✗ {}", record.args()).red())
-      } else if level == Level::Warn && mask & WARN_BIT != 0 {
-        writeln!(buf, "{}", format!("! {}", record.args()).yellow())
-      } else if level == Level::Info && mask & INFO_BIT != 0 {
-        writeln!(buf, "{}", record.args())
-      } else if level == Level::Debug && mask & DEBUG_BIT != 0 {
-        writeln!(buf, "{}", format!("? {}", record.args()).cyan())
-      } else if level == Level::Trace && mask & TRACE_BIT != 0 {
-        writeln!(buf, "{}", record.args())
-      } else {
-        write!(buf, "")
+      let line = format_line(record);
+      // Only the main thread writes. What another thread logs is kept until
+      // the main thread asks for it.
+      if !is_main_thread() {
+        worker_lines::keep(line);
+        return Ok(());
+      }
+      // Report lines being held back come before anything logged after them
+      let held_back = report_lines::take_pending();
+      if !held_back.is_empty() {
+        buf.write_all(held_back.as_bytes())?;
+      }
+      match line {
+        Some(line) => writeln!(buf, "{line}"),
+        None => write!(buf, ""),
       }
     })
     .init();
+  let _ = MAIN_THREAD.set(thread::current().id());
+  // A panic message goes straight to stderr, so print what is held back
+  // first, keeping the lines which led up to the panic above it
+  let default_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    report_lines::flush_pending();
+    default_hook(info);
+  }));
+}
+
+/// The text of a log record as it is printed, without its line break: its
+/// message, marked and coloured by its level. `None` if its level is not
+/// one of those being printed.
+#[cfg(not(test))]
+fn format_line(record: &log::Record) -> Option<String> {
+  use {colored::Colorize, log::Level};
+  let mask = LOG_LEVELS.load(Ordering::Relaxed);
+  let level = record.level();
+  if record.target() == worker_lines::TARGET {
+    // Lines from other threads, already formatted
+    Some(record.args().to_string())
+  } else if level == Level::Error && mask & ERROR_BIT != 0 {
+    Some(format!("✗ {}", record.args()).red().to_string())
+  } else if level == Level::Warn && mask & WARN_BIT != 0 {
+    Some(format!("! {}", record.args()).yellow().to_string())
+  } else if level == Level::Info && mask & INFO_BIT != 0 {
+    Some(record.args().to_string())
+  } else if level == Level::Debug && mask & DEBUG_BIT != 0 {
+    Some(format!("? {}", record.args()).cyan().to_string())
+  } else if level == Level::Trace && mask & TRACE_BIT != 0 {
+    Some(record.args().to_string())
+  } else {
+    None
+  }
+}
+
+/// Set when the logger removes colours and links from what it prints.
+static ANSI_IS_STRIPPED: AtomicBool = AtomicBool::new(false);
+
+/// Would a colour or link in a log line be removed before it is printed?
+/// If so there is no need to produce one.
+pub fn strips_ansi() -> bool {
+  ANSI_IS_STRIPPED.load(Ordering::Relaxed)
+}
+
+/// The thread which `init` was called on. Only it writes log lines.
+static MAIN_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+fn is_main_thread() -> bool {
+  MAIN_THREAD.get() == Some(&thread::current().id())
 }
 
 /// Update log levels and ANSI settings after CLI parse succeeds.
@@ -75,4 +158,32 @@ pub fn configure(cli: &Cli) {
   if cli.disable_ansi {
     colored::control::set_override(false);
   }
+  // When stderr is not a terminal the logger strips colours and links from
+  // every line, writing each piece between them separately. Not producing
+  // them gives the same bytes in one write. `update` draws to the terminal
+  // itself and is left alone.
+  #[cfg(not(test))]
+  if !cli.subcommand.draws_to_the_terminal() && anstream::AutoStream::choice(&std::io::stderr()) == anstream::ColorChoice::Never {
+    ANSI_IS_STRIPPED.store(true, Ordering::Relaxed);
+    colored::control::set_override(false);
+  }
+  // Tell the `log` crate the most verbose level which is printed, so that
+  // lines above it are skipped before their arguments are formatted. The
+  // unit tests capture every level whatever the CLI asked for.
+  #[cfg(not(test))]
+  log::set_max_level(most_verbose_level(LOG_LEVELS.load(Ordering::Relaxed)));
+}
+
+/// The most verbose level set in a bitmask of levels
+fn most_verbose_level(mask: u8) -> LevelFilter {
+  [
+    (TRACE_BIT, LevelFilter::Trace),
+    (DEBUG_BIT, LevelFilter::Debug),
+    (INFO_BIT, LevelFilter::Info),
+    (WARN_BIT, LevelFilter::Warn),
+    (ERROR_BIT, LevelFilter::Error),
+  ]
+  .into_iter()
+  .find(|(bit, _)| mask & bit != 0)
+  .map_or(LevelFilter::Off, |(_, level)| level)
 }

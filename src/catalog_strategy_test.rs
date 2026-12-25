@@ -1,0 +1,797 @@
+use {
+  crate::{
+    catalog_name::CatalogName,
+    catalog_strategy::{CatalogStrategy, pnpm_or_bun_catalog_name},
+    disk::{Disk, PackageManager, parse_json_file, parse_yaml_file},
+    errors::SynopkgError,
+    instance::{InstanceState, ValidInstance::*},
+    source::SourceKind,
+    specifier::Specifier,
+    test::{
+      builder::TestBuilder,
+      expect::{ExpectedInstance, expect},
+    },
+  },
+  serde_json::json,
+  std::path::PathBuf,
+};
+
+/// Build an empty Disk with a synthetic cwd (`/test`) for catalog strategy unit tests.
+fn empty_disk() -> Disk {
+  Disk {
+    cwd: PathBuf::from("/test"),
+    lerna_json: None,
+    package_json_files: Vec::new(),
+    package_json_root_idx: None,
+    package_manager: None,
+    pnpm_workspace: None,
+    yarn_flavour: None,
+    yarnrc: None,
+  }
+}
+
+#[test]
+fn dep_types_returns_pnpm_dep_types_for_yaml() {
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Pnpm);
+  let yaml = "catalog:\n  react: ^18.0.0\ncatalogs:\n  legacy:\n    react: ^17.0.0\n";
+  disk.pnpm_workspace = parse_yaml_file(yaml.to_string(), PathBuf::from("/test/pnpm-workspace.yaml"));
+
+  let dep_types = CatalogStrategy::of(&disk)
+    .dep_types(&disk)
+    .expect("pnpm catalog discovery must not error");
+  let names: Vec<&str> = dep_types.iter().map(|dt| dt.name.as_str()).collect();
+  assert!(names.contains(&"pnpmCatalog"), "default pnpm catalog dep type missing");
+  assert!(names.contains(&"pnpmCatalog:legacy"), "named pnpm catalog dep type missing");
+  for dt in &dep_types {
+    assert_eq!(dt.source, SourceKind::PnpmWorkspace);
+    assert!(dt.catalog.is_some());
+  }
+}
+
+#[test]
+fn dep_types_returns_bun_dep_types_for_root() {
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Bun);
+  let raw = serde_json::to_string(&json!({
+    "name": "bun-root",
+    "catalog": {"react": "^18.0.0"},
+    "catalogs": {"legacy": {"react": "^17.0.0"}}
+  }))
+  .unwrap();
+  let root = parse_json_file(raw, PathBuf::from("/bun-root/package.json")).unwrap();
+  disk.package_json_files.push(root);
+  disk.package_json_root_idx = Some(0);
+
+  let dep_types = CatalogStrategy::of(&disk)
+    .dep_types(&disk)
+    .expect("bun catalog discovery must not error");
+  let names: Vec<&str> = dep_types.iter().map(|dt| dt.name.as_str()).collect();
+  assert!(names.contains(&"bunCatalog"), "default bun catalog dep type missing");
+  assert!(names.contains(&"bunCatalog:legacy"), "named bun catalog dep type missing");
+  for dt in &dep_types {
+    assert_eq!(dt.source, SourceKind::PackageJson);
+    assert!(dt.catalog.is_some());
+    assert!(dt.path.starts_with("/catalog"), "top-level prefix expected: {}", dt.path);
+  }
+}
+
+#[test]
+fn dep_types_returns_empty_for_no_catalogs() {
+  let disk = empty_disk();
+  let dep_types = CatalogStrategy::of(&disk).dep_types(&disk).expect("no catalogs must not error");
+  assert!(dep_types.is_empty(), "no PM + no files → empty dep types");
+}
+
+#[test]
+fn dep_types_errors_on_bun_dual_path() {
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Bun);
+  let raw = serde_json::to_string(&json!({
+    "name": "bun-root",
+    "catalog": {"react": "^18.0.0"},
+    "workspaces": {"catalog": {"react": "^18.0.0"}}
+  }))
+  .unwrap();
+  let root = parse_json_file(raw, PathBuf::from("/bun-root/package.json")).unwrap();
+  disk.package_json_files.push(root);
+  disk.package_json_root_idx = Some(0);
+
+  let err = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_err();
+  assert!(matches!(err, SynopkgError::BunDualCatalogPath));
+}
+
+#[test]
+fn dep_types_errors_on_bun_dual_path_before_the_default_catalog_defined_twice() {
+  let disk = bun_disk(json!({
+    "name": "bun-root",
+    "catalog": {"react": "^18.0.0"},
+    "catalogs": {"default": {"react": "^18.0.0"}},
+    "workspaces": {"catalog": {"react": "^18.0.0"}}
+  }));
+
+  let err = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_err();
+  assert!(matches!(err, SynopkgError::BunDualCatalogPath));
+}
+
+#[test]
+fn dep_types_picks_top_when_workspaces_present_but_empty() {
+  // Root with `{"workspaces": {"packages": [...]}, "catalog": {...}}`
+  // (workspaces is Object but holds no catalog block) discovers the top-level
+  // `/catalog` dep types, NOT empty.
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Bun);
+  let raw = serde_json::to_string(&json!({
+    "name": "bun-root",
+    "workspaces": {"packages": ["packages/*"]},
+    "catalog": {"react": "^18.0.0"}
+  }))
+  .unwrap();
+  let root = parse_json_file(raw, PathBuf::from("/bun-root/package.json")).unwrap();
+  disk.package_json_files.push(root);
+  disk.package_json_root_idx = Some(0);
+
+  let dep_types = CatalogStrategy::of(&disk)
+    .dep_types(&disk)
+    .expect("must discover top-level catalog");
+  assert_eq!(dep_types.len(), 1, "exactly one top-level bun catalog dep type expected");
+  let dt = &dep_types[0];
+  assert_eq!(dt.name, "bunCatalog");
+  assert_eq!(dt.path, "/catalog", "must use top-level path, not /workspaces/catalog");
+}
+
+fn bun_disk(root: serde_json::Value) -> Disk {
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Bun);
+  let raw = serde_json::to_string(&root).unwrap();
+  let file = parse_json_file(raw, PathBuf::from("/bun-root/package.json")).unwrap();
+  disk.package_json_files.push(file);
+  disk.package_json_root_idx = Some(0);
+  disk
+}
+
+fn pnpm_disk(yaml: &str) -> Disk {
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Pnpm);
+  disk.pnpm_workspace = parse_yaml_file(yaml.to_string(), PathBuf::from("/test/pnpm-workspace.yaml"));
+  disk
+}
+
+fn names_and_paths(disk: &Disk) -> Vec<(String, String)> {
+  CatalogStrategy::of(disk)
+    .dep_types(disk)
+    .expect("catalog discovery must not error")
+    .into_iter()
+    .map(|dt| (dt.name, dt.path))
+    .collect()
+}
+
+fn pair(name: &str, path: &str) -> (String, String) {
+  (name.to_string(), path.to_string())
+}
+
+#[test]
+fn pnpm_catalogs_default_dep_type_points_at_the_block_that_holds_the_entries() {
+  let disk = pnpm_disk("catalogs:\n  default:\n    react: ^18.0.0\n");
+  assert_eq!(names_and_paths(&disk), vec![pair("pnpmCatalog", "/catalogs/default")]);
+}
+
+#[test]
+fn bun_catalogs_default_dep_type_points_at_the_block_that_holds_the_entries() {
+  let disk = bun_disk(json!({"name": "bun-root", "catalogs": {"default": {"react": "^18.0.0"}}}));
+  assert_eq!(names_and_paths(&disk), vec![pair("bunCatalog", "/catalogs/default")]);
+}
+
+#[test]
+fn pnpm_catalog_and_catalogs_default_is_an_error_naming_the_file() {
+  let disk = pnpm_disk("catalog:\n  react: ^18.0.0\ncatalogs:\n  default:\n    react: ^17.0.0\n");
+  let err = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_err().to_string();
+  assert!(err.contains("pnpm-workspace.yaml"), "error must name the file: {err}");
+  assert!(err.contains("catalogs.default"), "error must name the clash: {err}");
+}
+
+#[test]
+fn bun_catalog_and_catalogs_default_is_an_error_naming_the_file() {
+  let disk = bun_disk(json!({
+    "name": "bun-root",
+    "catalog": {"react": "^18.0.0"},
+    "catalogs": {"default": {"react": "^17.0.0"}}
+  }));
+  let err = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_err().to_string();
+  assert!(err.contains("package.json"), "error must name the file: {err}");
+  assert!(err.contains("catalogs.default"), "error must name the clash: {err}");
+}
+
+#[test]
+fn bun_empty_catalog_and_catalogs_default_is_an_error() {
+  // Bun counts an empty `catalog` as present, so it clashes with `catalogs.default`.
+  let disk = bun_disk(json!({
+    "name": "bun-root",
+    "catalog": {},
+    "catalogs": {"default": {"react": "^17.0.0"}}
+  }));
+  let err = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_err().to_string();
+  assert!(err.contains("catalogs.default"), "error must name the clash: {err}");
+}
+
+#[test]
+fn pnpm_empty_catalog_and_catalogs_default_is_not_an_error_and_reads_catalogs_default() {
+  // pnpm treats an empty `catalog` as absent, so there is no clash.
+  let disk = pnpm_disk("catalog: {}\ncatalogs:\n  default:\n    react: ^17.0.0\n");
+  assert_eq!(names_and_paths(&disk), vec![pair("pnpmCatalog", "/catalogs/default")]);
+}
+
+#[test]
+fn bun_empty_default_catalog_counts_as_a_catalog() {
+  let disk = bun_disk(json!({"name": "bun-root", "catalog": {}}));
+  assert_eq!(names_and_paths(&disk), vec![pair("bunCatalog", "/catalog")]);
+}
+
+#[test]
+fn pnpm_empty_default_catalog_is_not_a_catalog() {
+  let disk = pnpm_disk("catalog: {}\n");
+  assert!(names_and_paths(&disk).is_empty());
+}
+
+#[tokio::test]
+async fn pnpm_catalog_definition_emits_instance() {
+  let yaml = "catalog:\n  react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn pnpm_named_catalog_definition_emits_instance() {
+  let yaml = "catalogs:\n  react18:\n    react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalogs/react18 of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn multiple_pnpm_catalog_definitions_emit_multiple_instances() {
+  let yaml = "catalog:\n  react: ^18.0.0\n  react-dom: ^18.0.0\ncatalogs:\n  testing:\n    jest: 30.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react-dom",
+      id: "react-dom in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "jest",
+      id: "jest in /catalogs/testing of pnpm-workspace.yaml",
+      actual: "30.0.0",
+      expected: Some("30.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn pnpm_catalog_yaml_loaded_when_present() {
+  let yaml = "catalog:\n  react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn pnpm_workspace_yaml_without_catalog_blocks_still_loads() {
+  let yaml = "packages:\n  - 'packages/*'\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![ExpectedInstance {
+    state: InstanceState::valid(IsLocalAndValid),
+    dependency_name: "pkg-a",
+    id: "pkg-a in /version of pkg-a",
+    actual: "0.0.0",
+    expected: Some("0.0.0"),
+    overridden: None,
+    severity: None,
+  }]);
+}
+
+#[tokio::test]
+async fn catalog_dep_types_appended_to_all_dependency_types() {
+  let yaml = "catalog:\n  react: ^18.0.0\ncatalogs:\n  react18:\n    react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalogs/react18 of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn catalog_dep_type_with_dot_in_name_preserves_dot() {
+  let yaml = "catalogs:\n  react.18:\n    react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalogs/react.18 of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn non_pnpm_non_bun_pm_skips_catalog_discovery() {
+  // PM=Npm with no yaml on disk → no catalog discovery, only the local
+  // package instance appears.
+  let ctx = TestBuilder::new()
+    .with_npm_package_manager()
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![ExpectedInstance {
+    state: InstanceState::valid(IsLocalAndValid),
+    dependency_name: "pkg-a",
+    id: "pkg-a in /version of pkg-a",
+    actual: "0.0.0",
+    expected: Some("0.0.0"),
+    overridden: None,
+    severity: None,
+  }]);
+}
+
+#[tokio::test]
+async fn pnpm_catalog_definition_with_consumer_marked_valid() {
+  let yaml = "catalog:\n  react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({
+      "name": "pkg-a",
+      "version": "0.0.0",
+      "dependencies": {"react": "catalog:"}
+    })])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalog),
+      dependency_name: "react",
+      id: "react in /dependencies of pkg-a",
+      actual: "catalog:",
+      expected: Some("catalog:"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn pnpm_catalog_definition_without_consumer_does_not_flag_sibling() {
+  // No consumer uses `catalog:`. The def is claimed by the `CatalogDefs`
+  // catch-all → IsCatalogDefinition. The sibling (^17) reaches PreferredSemver
+  // alone → IsHighestOrLowestSemver. NOT DiffersToCatalog (preserves docs).
+  let yaml = "catalog:\n  react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({
+      "name": "pkg-a",
+      "version": "0.0.0",
+      "dependencies": {"react": "^17.0.0"}
+    })])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsHighestOrLowestSemver),
+      dependency_name: "react",
+      id: "react in /dependencies of pkg-a",
+      actual: "^17.0.0",
+      expected: Some("^17.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn auto_gen_pnpm_catalog_dep_type_has_pnpm_workspace_source_and_catalog_flag() {
+  // Auto-generated pnpmCatalog dep type sources from pnpm-workspace.yaml — the
+  // resulting instance's id encodes both the catalog path and the yaml source.
+  let yaml = "catalog:\n  react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn auto_gen_bun_catalog_dep_type_has_package_json_source_and_catalog_flag() {
+  // Auto-generated bunCatalog dep type sources from the root package.json —
+  // the instance's id encodes the catalog path and the bun-root source name.
+  let ctx = TestBuilder::new()
+    .with_bun_catalogs(json!({"catalog": {"react": "^18.0.0"}}))
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::suspect(crate::instance::SuspectInstance::InvalidLocalVersion),
+      dependency_name: "bun-root",
+      id: "bun-root in /version of bun-root",
+      actual: "",
+      expected: Some(""),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of bun-root",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[tokio::test]
+async fn pnpm_catalog_definition_with_no_siblings_still_valid() {
+  let yaml = "catalog:\n  react: ^18.0.0\n";
+  let ctx = TestBuilder::new()
+    .with_pnpm_catalogs(yaml)
+    .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+    .run()
+    .await;
+  expect(&ctx).to_have_instances(vec![
+    ExpectedInstance {
+      state: InstanceState::valid(IsLocalAndValid),
+      dependency_name: "pkg-a",
+      id: "pkg-a in /version of pkg-a",
+      actual: "0.0.0",
+      expected: Some("0.0.0"),
+      overridden: None,
+      severity: None,
+    },
+    ExpectedInstance {
+      state: InstanceState::valid(IsCatalogDefinition),
+      dependency_name: "react",
+      id: "react in /catalog of pnpm-workspace.yaml",
+      actual: "^18.0.0",
+      expected: Some("^18.0.0"),
+      overridden: None,
+      severity: None,
+    },
+  ]);
+}
+
+#[test]
+fn pnpm_or_bun_catalog_name_treats_a_catalog_called_default_as_the_default_catalog() {
+  assert_eq!(pnpm_or_bun_catalog_name("default"), CatalogName::Default);
+  assert_eq!(pnpm_or_bun_catalog_name("react18"), CatalogName::Named("react18".to_string()));
+  assert_eq!(pnpm_or_bun_catalog_name("react.18"), CatalogName::Named("react.18".to_string()));
+}
+
+#[test]
+fn of_maps_each_package_manager_to_its_strategy() {
+  let of = |package_manager: Option<PackageManager>| {
+    let mut disk = bun_disk(json!({"name": "root"}));
+    disk.package_manager = package_manager;
+    CatalogStrategy::of(&disk)
+  };
+  assert_eq!(of(Some(PackageManager::Pnpm)), CatalogStrategy::Pnpm);
+  assert_eq!(of(Some(PackageManager::Bun)), CatalogStrategy::Bun);
+  assert_eq!(of(Some(PackageManager::Npm)), CatalogStrategy::None);
+  assert_eq!(
+    of(Some(PackageManager::Yarn)),
+    CatalogStrategy::Yarn {
+      can_create_catalogs: false
+    }
+  );
+  assert_eq!(of(Some(PackageManager::Unknown)), CatalogStrategy::None);
+  assert_eq!(of(None), CatalogStrategy::None);
+}
+
+#[test]
+fn only_pnpm_and_bun_can_create_a_default_catalog() {
+  assert!(CatalogStrategy::Pnpm.can_create_catalogs());
+  assert!(CatalogStrategy::Bun.can_create_catalogs());
+  assert!(!CatalogStrategy::None.can_create_catalogs());
+}
+
+#[test]
+fn resolve_treats_a_bare_or_default_reference_as_the_default_catalog() {
+  for strategy in [CatalogStrategy::Pnpm, CatalogStrategy::Bun] {
+    assert_eq!(strategy.resolve(None), CatalogName::Default);
+    assert_eq!(strategy.resolve(Some("default")), CatalogName::Default);
+  }
+}
+
+#[test]
+fn bun_define_falls_back_to_the_top_level_when_both_catalog_locations_have_content() {
+  let mut disk = bun_disk(json!({
+    "name": "bun-root",
+    "catalog": {"react": "^18.0.0"},
+    "workspaces": {"catalog": {"react": "^17.0.0"}}
+  }));
+  let wrote = CatalogStrategy::Bun.define(&mut disk, &CatalogName::Default, "vue", &Specifier::new("^3.0.0"));
+  assert!(wrote);
+  let root = &disk.package_json_files[0].contents;
+  assert_eq!(root.pointer("/catalog/vue"), Some(&json!("^3.0.0")));
+  assert_eq!(root.pointer("/workspaces/catalog/vue"), None);
+}
+
+#[test]
+fn bun_define_reports_nothing_written_when_there_is_no_root_package_json() {
+  let mut disk = empty_disk();
+  disk.package_manager = Some(PackageManager::Bun);
+  let wrote = CatalogStrategy::Bun.define(&mut disk, &CatalogName::Default, "zod", &Specifier::new("^3.0.0"));
+  assert!(!wrote, "no root package.json exists to hold the catalog");
+  assert!(disk.package_json_files.is_empty());
+}
+
+mod yarn {
+  use super::*;
+
+  const YARNRC: &str = "catalog:\n  react: ^18.3.1\ncatalogs:\n  react17:\n    react: ^17.0.2\n";
+
+  async fn ids_with_dependency_types(types: &str) -> Vec<String> {
+    let ctx = TestBuilder::new()
+      .with_yarn_package_manager()
+      .with_text_file(".yarnrc.yml", YARNRC)
+      .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+      .with_flag("--dependency-types")
+      .with_flag(types)
+      .run()
+      .await;
+    ctx.instances.iter().map(|instance| instance.id.clone()).collect()
+  }
+
+  #[tokio::test]
+  async fn catalog_definitions_are_emitted_as_yarn_catalog_dependency_types() {
+    let ctx = TestBuilder::new()
+      .with_yarn_package_manager()
+      .with_text_file(".yarnrc.yml", YARNRC)
+      .with_packages(vec![json!({"name": "pkg-a", "version": "0.0.0"})])
+      .run()
+      .await;
+    let mut types: Vec<(String, String)> = ctx
+      .instances
+      .iter()
+      .filter(|instance| instance.id.contains(".yarnrc.yml"))
+      .map(|instance| {
+        let dep_type = &instance.descriptor.dependency_type;
+        (dep_type.name.clone(), dep_type.path.clone())
+      })
+      .collect();
+    types.sort();
+    assert_eq!(
+      types,
+      vec![
+        ("yarnCatalog".to_string(), "/catalog".to_string()),
+        ("yarnCatalog:react17".to_string(), "/catalogs/react17".to_string()),
+      ]
+    );
+  }
+
+  #[tokio::test]
+  async fn dependency_types_filter_selects_the_default_yarn_catalog() {
+    assert_eq!(
+      ids_with_dependency_types("yarnCatalog").await,
+      vec!["react in /catalog of .yarnrc.yml"]
+    );
+  }
+
+  #[tokio::test]
+  async fn dependency_types_filter_selects_a_named_yarn_catalog() {
+    assert_eq!(
+      ids_with_dependency_types("yarnCatalog:react17").await,
+      vec!["react in /catalogs/react17 of .yarnrc.yml"]
+    );
+  }
+}

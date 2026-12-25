@@ -4,14 +4,19 @@ mod format_test;
 
 use {
   crate::rcfile::Rcfile,
-  regex::Regex,
   serde_json::{self, Map, Value},
   std::{cmp::Ordering, collections::HashSet},
 };
 
-/// Use a shorthand format for the bugs URL when possible
+/// Use a shorthand format for the bugs URL when it is the only property, so
+/// that nothing else (such as `email`) is lost
 pub fn get_formatted_bugs(contents: &Value) -> Option<Value> {
-  contents.pointer("/bugs/url").cloned()
+  contents
+    .get("bugs")
+    .and_then(Value::as_object)
+    .filter(|bugs| bugs.len() == 1)
+    .and_then(|bugs| bugs.get("url"))
+    .cloned()
 }
 
 /// Use a shorthand format for the repository URL when possible
@@ -21,10 +26,9 @@ pub fn get_formatted_repository(contents: &Value) -> Option<Value> {
   }
   contents.pointer("/repository/url").and_then(|url| {
     if let Value::String(url) = url {
-      Regex::new(r#".+github\.com/"#)
-        .ok()
-        .map(|re| re.replace(url.as_str(), "").to_string())
-        .map(Value::String)
+      // strip everything up to and including the last "github.com/"
+      let shorthand = url.rfind("github.com/").map(|i| &url[i + "github.com/".len()..]).unwrap_or(url);
+      Some(Value::String(shorthand.to_string()))
     } else {
       None
     }
@@ -38,7 +42,7 @@ pub fn get_sorted_exports(rcfile: &Rcfile, contents: &Value) -> Option<Value> {
     if let Value::Object(obj) = value {
       sort_keys_with_priority(sort_exports, false, obj);
       // Ensure that the key "default", if present, is always last.
-      if let Some(default) = obj.remove("default") {
+      if let Some(default) = obj.shift_remove("default") {
         obj.insert("default".to_string(), default);
       }
       for next_value in obj.values_mut() {
@@ -112,13 +116,13 @@ fn sort_keys_with_priority(order: &[String], sort_remaining_keys: bool, obj: &mu
   }
 
   for key in order {
-    if let Some(val) = obj.remove(key) {
+    if let Some(val) = obj.shift_remove(key) {
       sorted_obj.insert(key.clone(), val);
     }
   }
 
   for key in remaining_keys {
-    if let Some(val) = obj.remove(&key) {
+    if let Some(val) = obj.shift_remove(&key) {
       sorted_obj.insert(key, val);
     }
   }

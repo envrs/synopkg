@@ -1,5 +1,6 @@
 use {
-  crate::{context::ContextError, disk::DiskIoError, rcfile::from_disk::RcfileError},
+  crate::{context::ContextError, disk::DiskIoError, rcfile::from_disk::RcfileError, registry::config::LoadError},
+  itertools::Itertools,
   std::{fmt, path::PathBuf},
   thiserror::Error,
 };
@@ -16,6 +17,32 @@ impl fmt::Display for UnsupportedConfigErrors {
       write!(f, "{e}")?;
     }
     Ok(())
+  }
+}
+
+/// Every dirty file which could not be written.
+#[derive(Debug, Error)]
+pub struct WriteErrors(pub Vec<WriteError>);
+
+impl fmt::Display for WriteErrors {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "{}", self.0.iter().join("\n"))
+  }
+}
+
+#[derive(Debug)]
+pub struct WriteError {
+  pub path: PathBuf,
+  pub error: DiskIoError,
+}
+
+impl fmt::Display for WriteError {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let path = self.path.display();
+    match &self.error {
+      DiskIoError::FileWrite(err) => write!(f, "Failed to write {path}: {err}"),
+      err => write!(f, "{path}: {err}"),
+    }
   }
 }
 
@@ -40,31 +67,22 @@ pub enum UnsupportedConfigError {
   },
   #[error("customTypes.<name>.source: '{value}' is not a recognised source.\nUse 'PackageJson' or 'PnpmWorkspace'.")]
   InvalidSource { value: String },
+  #[error(
+    "customTypes.{name}.strategy: '{value}' is not a recognised strategy.\nUse 'name@version', 'name~version', 'version' or 'versionsByName'."
+  )]
+  InvalidStrategy { name: String, value: String },
+  #[error("customTypes.{name}.namePath is required when strategy is 'name~version'.")]
+  MissingNamePath { name: String },
   #[error("Config property '{path}' is not recognised")]
   UnrecognisedProperty { path: String },
-}
-
-#[derive(Debug, Error)]
-#[error("Failed to write {path}:\n\n{error}")]
-pub struct WriteError {
-  pub path: PathBuf,
-  #[source]
-  pub error: DiskIoError,
-}
-
-#[derive(Debug, Error)]
-pub struct WriteErrors(pub Vec<WriteError>);
-
-impl fmt::Display for WriteErrors {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    for (i, e) in self.0.iter().enumerate() {
-      if i > 0 {
-        writeln!(f)?;
-      }
-      write!(f, "{e}")?;
-    }
-    Ok(())
-  }
+  #[error("Config property '{path}' is not supported by value groups\n{hint}")]
+  UnsupportedValueGroupProperty { path: String, hint: String },
+  #[error("valueGroups[{index}].values: '{key}' is not a valid path, {reason}")]
+  InvalidValueGroupKey { index: usize, key: String, reason: &'static str },
+  #[error("valueGroups[{index}].values.{key}: a key cannot be empty")]
+  EmptyKeyInValueGroupValue { index: usize, key: String },
+  #[error("valueGroups[{index}] has no values")]
+  ValueGroupHasNoValues { index: usize },
 }
 
 #[derive(Debug, Error)]
@@ -73,6 +91,8 @@ pub enum SynopkgError {
   ContextError(ContextError),
   #[error(transparent)]
   DiskIoError(#[from] DiskIoError),
+  #[error(transparent)]
+  WriteErrors(#[from] WriteErrors),
   #[error("Deprecated command")]
   DeprecatedCommand,
   #[error("Issues found")]
@@ -85,8 +105,14 @@ pub enum SynopkgError {
   NoSubcommand,
   #[error(transparent)]
   RcfileError(RcfileError),
+  #[error(transparent)]
+  RegistryConfigError(LoadError),
+  #[error("A registry refused the credentials, or they were not sent")]
+  RegistryAuthFailed,
   #[error(
     "Bun catalog blocks were found at both top-level (/catalog or /catalogs/*) and nested under /workspaces (/workspaces/catalog or /workspaces/catalogs/*) in the root package.json. Only one location can be used."
   )]
   BunDualCatalogPath,
+  #[error("{0} defines the default catalog twice, as `catalog` and `catalogs.default`; use one or the other")]
+  DefaultCatalogDefinedTwice(&'static str),
 }

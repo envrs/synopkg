@@ -6,7 +6,7 @@ use {
     dependency::DependencyType,
     disk::{Disk, File, YamlFile, detect_formatting, empty_yaml_file, parse_yaml_file},
     rcfile::Rcfile,
-    registry::{client::RegistryClient, updates::RegistryUpdates},
+    registry::{client::RegistryClient, release_age::ReleaseAgePolicy, updates::RegistryUpdates},
     sources::Sources,
   },
   log::LevelFilter,
@@ -35,14 +35,6 @@ pub fn cli() -> Cli {
     target: UpdateTarget::Latest,
     interactive: false,
     no_cache: false,
-  }
-}
-
-/// Create an empty Config struct
-pub fn config() -> Config {
-  Config {
-    cli: cli(),
-    rcfile: rcfile(),
   }
 }
 
@@ -117,6 +109,8 @@ pub fn disk_and_sources_from_mocks(values: Vec<serde_json::Value>) -> (Disk, Sou
     package_json_root_idx: None,
     package_manager: None,
     pnpm_workspace: None,
+    yarn_flavour: None,
+    yarnrc: None,
   };
   let sources = Sources::from_disk(&disk, &all_paths);
   (disk, sources)
@@ -134,10 +128,12 @@ pub async fn context_with_registry_updates(
   let ctx = Context::create(config, disk, sources, dep_types).unwrap();
   let updates = RegistryUpdates::fetch(
     &client,
+    &ctx.registry_config,
     &ctx.version_groups,
     &ctx.instances,
+    ctx.config.cli.filters.as_ref(),
     ctx.config.rcfile.max_concurrent_requests,
-    ctx.config.rcfile.minimum_release_age,
+    &ReleaseAgePolicy::of_project(&ctx.config.rcfile, &ctx.disk, &ctx.registry_config).expect("release age policy is valid"),
   )
   .await;
   (ctx, updates)

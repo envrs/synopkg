@@ -1,12 +1,9 @@
 use {
-  crate::specifier::Specifier,
+  crate::{catalog_name::CatalogName, specifier::Specifier},
   std::{cmp::Ordering, rc::Rc},
 };
 
-/// Strip the Debug payload off an enum variant's `format!("{:?}", ..)` so
-/// `MissingFromCatalog { catalog_name: "default", winning_specifier: .. }`
-/// renders as `MissingFromCatalog` and `NotUsingCatalog("react18")` renders as
-/// `NotUsingCatalog`. Unit variants pass through unchanged.
+/// Strip the Debug payload so `NotUsingCatalog(..)` renders as `NotUsingCatalog`.
 fn trim_variant_name(debug: String) -> String {
   let cut = debug.find(['(', ' ', '{']).unwrap_or(debug.len());
   debug[..cut].to_string()
@@ -90,24 +87,13 @@ impl InstanceState {
     matches!(self, InstanceState::Valid(_))
   }
 
+  #[cfg(test)]
   pub fn is_invalid(&self) -> bool {
     matches!(self, InstanceState::Invalid(_))
   }
 
-  pub fn is_suspect(&self) -> bool {
-    matches!(self, InstanceState::Suspect(_))
-  }
-
-  pub fn is_fixable(&self) -> bool {
-    matches!(self, InstanceState::Invalid(InvalidInstance::Fixable(_)))
-  }
-
   pub fn is_banned(&self) -> bool {
     matches!(self, InstanceState::Invalid(InvalidInstance::Fixable(FixableInstance::IsBanned)))
-  }
-
-  pub fn is_unfixable(&self) -> bool {
-    matches!(self, InstanceState::Invalid(InvalidInstance::Unfixable(_)))
   }
 
   pub fn is_outdated(&self) -> bool {
@@ -146,13 +132,22 @@ impl Ord for InstanceState {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ValidInstance {
-  /// - ✓ Instance uses the catalog: protocol and wins out
+  /// - ✓ Instance uses the catalog: protocol
+  /// - ✓ The catalog it references defines the instance's dependency
+  /// - ! In a catalog version group: the policy requires the catalog: protocol
+  /// - ! In a highest/lowest semver group: the catalog: protocol wins over semver
   IsCatalog,
   /// - ✓ Instance is a catalog definition in pnpm-workspace.yaml or root package.json
   /// - ✓ Zero or more siblings use the catalog: protocol for this dependency
   IsCatalogDefinition,
   /// - ✓ Instance is configured to be ignored by Synopkg
   IsIgnored,
+  /// - ✓ Instance is a pnpm override scoped to a parent or a range
+  IsScopedOverride,
+  /// - ✓ Instance removes a dependency from a pnpm override (`"-"`)
+  IsOverrideRemoval,
+  /// - ✓ Instance refers to a root dependency from an override (`$name`)
+  IsOverrideReference,
   /// - ✓ Instance is a local package and its version is valid
   IsLocalAndValid,
   /// - ✓ Instance is identical to the version of its locally-developed package
@@ -209,6 +204,8 @@ pub enum FixableInstance {
   IsBanned,
   /// - ✓ Instance is in a highest/lowest semver group
   /// - ✓ One or more other instances use the catalog: protocol
+  /// - ✓ Every catalog: instance in the group references the same catalog
+  /// - ✓ That catalog defines the instance's dependency
   /// - ✘ Instance does not use the catalog: protocol
   /// - ! catalog: protocol wins
   DiffersToCatalog,
@@ -216,18 +213,28 @@ pub enum FixableInstance {
   /// - ✓ Instance's dependency is defined in exactly one catalog
   /// - ✘ Instance does not use the catalog: protocol
   /// - ! Fix: replace specifier with `catalog:` or `catalog:{name}`
-  /// - String carries the target catalog name (`"default"` for the unnamed catalog).
-  NotUsingCatalog(String),
-  /// - ✓ Instance is in a catalog version group
-  /// - ✓ One catalog (or zero — implicit "default") exists in the project
+  /// - Carries the target catalog name.
+  NotUsingCatalog(CatalogName),
+  /// In a catalog version group:
+  /// - ✓ Project has 0 or 1 catalogs
+  /// - ✓ With 0 catalogs: the package manager can create catalogs
   /// - ✘ Instance's dependency is not defined in any catalog
   /// - ✘ Instance does not use the catalog: protocol
-  /// - ! Fix: add dependency to the catalog and replace specifier with catalog:
-  /// - `catalog_name` carries the target catalog (`"default"` for the unnamed catalog)
-  /// - `winning_specifier` carries the value to enshrine in the catalog (resolved at visit time: unique value when all-identical, highest
-  ///   semver otherwise)
+  /// - ! The winner is the specifier every other instance shares, or else the highest semver
+  ///
+  /// In a highest/lowest semver group:
+  /// - ✓ One or more other instances use the catalog: protocol
+  /// - ✓ Every catalog: instance in the group references the same catalog
+  /// - ✓ The package manager can create catalogs
+  /// - ✘ The referenced catalog does not define the dependency
+  /// - ✘ Instance does not use the catalog: protocol
+  /// - ! The winner is the specifier every other instance shares, or else the highest semver, or the lowest in a lowestSemver group
+  ///
+  /// - ! Fix: add the winner to the catalog and replace the specifier with a reference to it
+  /// - `catalog_name` carries the target catalog
+  /// - `winning_specifier` carries the winner
   MissingFromCatalog {
-    catalog_name: String,
+    catalog_name: CatalogName,
     winning_specifier: Rc<Specifier>,
   },
   /// - ✘ Instance mismatches the version of its locally-developed package
@@ -299,22 +306,47 @@ pub enum UnfixableInstance {
   /// - ? Crossing a major version boundary is unsafe
   /// - ? We cannot know which MAJOR the user wants and have to ask them
   SameMinorHasMajorMismatch,
-  /// - ✓ Instance is in a catalog version group
-  /// - ✓ MissingFromCatalog applies to multiple instances of the same dep
-  /// - ✘ Their specifiers differ AND at least one is non-semver
+  /// In a catalog version group:
+  /// - ✓ Project has 0 or 1 catalogs
+  /// - ✓ With 0 catalogs: the package manager can create catalogs
+  /// - ✘ Instance's dependency is not defined in any catalog
+  /// - ✘ Instance does not use the catalog: protocol
+  ///
+  /// In a highest/lowest semver group:
+  /// - ✓ One or more other instances use the catalog: protocol
+  /// - ✓ Every catalog: instance in the group references the same catalog
+  /// - ✓ The package manager can create catalogs
+  /// - ✘ The referenced catalog does not define the dependency
+  /// - ✘ Instance does not use the catalog: protocol
+  ///
+  /// - ✘ The specifiers of the instances which would define it differ
+  /// - ✘ At least one of those specifiers is not semver
   /// - ? Synopkg cannot pick which specifier to enshrine in the catalog
-  /// - String carries the target catalog name (`"default"` for the unnamed catalog).
-  MissingFromCatalogAndNonSemverMismatch(String),
+  /// - Carries the target catalog name.
+  MissingFromCatalogAndNonSemverMismatch(CatalogName),
   /// - ✓ Instance is in a catalog version group
   /// - ✓ Two or more catalogs exist in the project
   /// - ✓ Instance's dependency is defined in zero OR two-or-more of those catalogs
   /// - ✘ Instance does not use the catalog: protocol
   /// - ? Synopkg cannot determine which catalog the dependency belongs to
   NotUsingCatalogAndCatalogUnknown,
-  /// - ✓ Instance is in a catalog version group
+  /// - ✓ Instance is in a highest/lowest semver group
+  /// - ✓ The catalog: instances in the group reference two or more different catalogs
+  /// - ✘ Instance does not use the catalog: protocol
+  /// - ? Synopkg cannot determine which catalog the instance should use
+  DiffersToCatalogAndCatalogsDisagree,
+  /// In a catalog version group:
   /// - ✓ Project has 0 catalogs
-  /// - ✘ `Disk.package_manager` is npm/yarn/Unknown — no recognized lock file
-  /// - ? Cannot infer whether to create pnpm-workspace.yaml or root package.json /catalog
+  /// - ✘ Instance does not use the catalog: protocol
+  ///
+  /// In a highest/lowest semver group:
+  /// - ✓ One or more other instances use the catalog: protocol
+  /// - ✓ Every catalog: instance in the group references the same catalog
+  /// - ✘ The referenced catalog does not define the dependency
+  /// - ✘ Instance does not use the catalog: protocol
+  ///
+  /// - ✘ The package manager cannot create catalogs: npm, Yarn before 4.10, Bun without a root package.json, or unknown
+  /// - ? Cannot infer which file to define the catalog in
   CannotInferCatalogFile,
 }
 
@@ -372,6 +404,7 @@ pub enum SuspectInstance {
   /// - ! This is a misconfiguration resulting in this instance being orphaned
   DependsOnMissingSnapTarget,
   /// - ✓ Instance uses the catalog: protocol (bare `catalog:` or `catalog:name`)
+  /// - ✓ Instance is in a catalog version group, OR in a highest/lowest semver group
   /// - ✘ The referenced catalog does not exist OR the dep name is not defined in it
   DependsOnMissingCatalogDefinition,
   /// - ✓ Instance is in a catalog version group

@@ -14,23 +14,26 @@
   font-display: swap;
 }
 
-/* Dark mode (default): quiet surfaces, sharp borders, and a restrained brand accent. */
+/* Dark mode (default) */
 :root {
-  --sl-color-accent-low: #102713;
-  --sl-color-accent: #46c45a;
-  --sl-color-accent-high: #a0e6a8;
+  /* Accent colors (green theme) */
+  --sl-color-accent-low: #0a2a08;
+  --sl-color-accent: #3fb93f;
+  --sl-color-accent-high: #8edb8e;
 
-  --sl-color-bg-sidebar: #09090b;
-  --sl-color-bg-nav: #09090b;
+  /* Background colors */
+  --sl-color-bg-sidebar: transparent;
+  --sl-color-bg-nav: var(--sl-color-black);
 
-  --sl-color-white: #fafafa;
-  --sl-color-gray-1: #ededee;
-  --sl-color-gray-2: #a1a1aa;
+  /* Gray scale */
+  --sl-color-white: #f4f4f7;
+  --sl-color-gray-1: #e2e2e8;
+  --sl-color-gray-2: #a8a8b3;
   --sl-color-gray-3: #71717a;
-  --sl-color-gray-4: #52525b;
+  --sl-color-gray-4: #4a4a52;
   --sl-color-gray-5: #27272a;
-  --sl-color-gray-6: #111113;
-  --sl-color-black: #09090b;
+  --sl-color-gray-6: #131316;
+  --sl-color-black: rgba(0, 0, 0, 0.14);
 
   /* Typography */
   --sl-font: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -39,16 +42,24 @@
     "Liberation Mono", "Courier New", monospace;
   --sl-font-system-mono: var(--sl-font-mono);
 
-  --sl-text-body: 1rem; /* 16px base */
-  --sl-text-code: 0.8rem; /* 12.8px */
-  --sl-text-code-sm: 0.875rem; /* 14px */
-  --sl-line-height: 1.75; /* 28px at 16px base */
+  --sl-text-body: 1rem;
+  /* 16px base */
+  --sl-text-code: 0.8rem;
+  /* 12.8px */
+  --sl-text-code-sm: 0.875rem;
+  /* 14px */
+  --sl-line-height: 1.75;
+  /* 28px at 16px base */
   --sl-line-height-headings: 1.2;
-  --sl-text-h1: 1.875rem; /* 30px */
-  --sl-text-h2: 1.5rem; /* 24px */
-  --sl-text-h3: 1.25rem; /* 20px */
+  --sl-text-h1: 1.875rem;
+  /* 30px */
+  --sl-text-h2: 1.5rem;
+  /* 24px */
+  --sl-text-h3: 1.25rem;
+  /* 20px */
   --sl-text-h4: var(--sl-text-lg);
-  --sl-text-h5: 0.75rem; /* 12px */
+  --sl-text-h5: 0.75rem;
+  /* 12px */
 
   /* Spacing */
   --sl-content-gap-y: 1.5rem;
@@ -67,117 +78,12 @@
   --sl-color-gray-5: #d0d0d6;
   --sl-color-gray-6: #f0f0f3;
   --sl-color-gray-7: #f8f8fa;
-  --sl-color-black: #ffffff;
+  --sl-color-black: rgba(0, 0, 0, 0.14);
 }
 
 /* Inter character variants */
 body {
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-}
-
-:root[data-theme="light"] {
-  --sl-color-bg-sidebar: #fafafa;
-  --sl-color-bg-nav: #ffffff;
-  --sl-color-accent-low: #e9f8eb;
-  --sl-color-accent: #198b32;
-  --sl-color-accent-high: #126524;
-}
-
-:where(.header, .sidebar-pane, .right-sidebar, .main-pane) {
-  border-color: var(--sl-color-gray-5);
-}
-
-.header {
-  border-bottom: 1px solid var(--sl-color-gray-5);
-  box-shadow: none;
-  backdrop-filter: blur(16px);
-}
-
-.sidebar-pane {
-  border-inline-end: 1px solid var(--sl-color-gray-5);
-}
-
-.right-sidebar {
-  border-inline-start: 1px solid var(--sl-color-gray-5);
-}
-
-.sidebar-content {
-  padding-inline: 1rem;
-}
-
-.sidebar-content a {
-  border-radius: 0.35rem;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
-}
-
-.sidebar-content a:hover {
-  background: color-mix(in srgb, var(--sl-color-gray-5) 52%, transparent);
-  color: var(--sl-color-white);
-}
-
-.sidebar-content a[aria-current="page"] {
-  background: color-mix(in srgb, var(--sl-color-accent) 11%, transparent);
-  color: var(--sl-color-accent-high);
-  font-weight: 550;
-}
-
-.sl-markdown-content {
-  --sl-content-width: 48rem;
-}
-
-.sl-markdown-content :is(h2, h3, h4) {
-  scroll-margin-top: 6rem;
-}
-
-.sl-markdown-content :is(p, li) {
-  color: var(--sl-color-gray-1);
-}
-
-.sl-markdown-content a:not([class]) {
-  text-decoration-color: color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
-  text-underline-offset: 0.2em;
-  transition: color 140ms ease;
-}
-
-.sl-markdown-content a:not([class]):hover {
-  color: var(--sl-color-accent-high);
-}
-
-.sl-markdown-content :is(pre, .expressive-code) {
-  border: 1px solid var(--sl-color-gray-5);
-  border-radius: 0.5rem;
-  box-shadow: 0 10px 28px rgb(0 0 0 / 12%);
-}
-
-.sl-markdown-content :not(pre) > code {
-  border: 1px solid var(--sl-color-gray-5);
-  border-radius: 0.3rem;
-  background: color-mix(in srgb, var(--sl-color-gray-6) 78%, var(--sl-color-gray-5));
-  padding: 0.12em 0.35em;
-}
-
-starlight-toc nav a:hover {
-  color: var(--sl-color-white);
-}
-
-:focus-visible {
-  outline: 2px solid var(--sl-color-accent);
-  outline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
 }
 
 /* Headings: Inter Display font family */
@@ -240,6 +146,7 @@ starlight-toc nav a:hover {
   & .social-icons {
     padding: 0;
   }
+
   & select {
     padding-block: 0;
     font-size: var(--sl-text-code);
@@ -267,12 +174,14 @@ site-search button {
 
 .sl-markdown-content h2 {
   letter-spacing: -0.6px;
-  line-height: 1.33; /* 32px at 24px */
+  line-height: 1.33;
+  /* 32px at 24px */
 }
 
 .sl-markdown-content h3 {
   letter-spacing: -0.5px;
-  line-height: 1.4; /* 28px at 20px */
+  line-height: 1.4;
+  /* 28px at 20px */
 }
 
 .sl-markdown-content h4 {
@@ -280,7 +189,8 @@ site-search button {
 }
 
 .sl-markdown-content h5 {
-  line-height: 1.33; /* 16px at 12px */
+  line-height: 1.33;
+  /* 16px at 12px */
 }
 
 /* Social icons */

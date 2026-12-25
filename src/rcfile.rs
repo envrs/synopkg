@@ -3,9 +3,8 @@ use {
     dependency::DependencyType,
     errors::UnsupportedConfigError,
     group_selector::GroupSelector,
-    instance::severity::SeverityMap,
     sources::Sources,
-    version_group::{AnyVersionGroup, CatalogDefsGroup, VersionGroup},
+    version_group::{AnyVersionGroup, VersionGroup},
   },
   semver_group::{AnySemverGroup, SemverGroup},
   serde::Deserialize,
@@ -15,6 +14,7 @@ use {
     mem,
   },
   update_group::{AnyUpdateGroup, UpdateGroup},
+  value_group::{AnyValueGroup, ValueGroup},
 };
 
 pub mod from_disk;
@@ -23,9 +23,10 @@ pub mod from_disk;
 mod rcfile_test;
 pub mod semver_group;
 pub mod update_group;
+pub mod value_group;
 
-pub fn compute_all_dependency_types(custom_types: &HashMap<String, CustomType>) -> Result<Vec<DependencyType>, UnsupportedConfigError> {
-  let default_types = HashMap::from([
+pub fn compute_all_dependency_types(custom_types: &BTreeMap<String, CustomType>) -> Result<Vec<DependencyType>, UnsupportedConfigError> {
+  let default_types = BTreeMap::from([
     (
       String::from("dev"),
       CustomType {
@@ -104,29 +105,12 @@ pub fn compute_all_dependency_types(custom_types: &HashMap<String, CustomType>) 
     .collect()
 }
 
-fn empty_custom_types() -> HashMap<String, CustomType> {
-  HashMap::new()
-}
-
 fn default_max_concurrent_requests() -> usize {
   12
 }
 
-/// Default `minimumReleaseAge` (one day in minutes) used when neither the
-/// rcfile nor `pnpm-workspace.yaml` provides a value. Resolution lives in
-/// `rcfile::from_disk::resolve_minimum_release_age`.
-pub(crate) const DEFAULT_MINIMUM_RELEASE_AGE: u64 = 1440;
-
 fn default_true() -> bool {
   true
-}
-
-fn default_false() -> bool {
-  false
-}
-
-fn default_indent() -> Option<String> {
-  None
 }
 
 fn default_sort_az() -> Vec<String> {
@@ -166,10 +150,6 @@ fn sort_first() -> Vec<String> {
     "version".to_string(),
     "author".to_string(),
   ]
-}
-
-fn default_source() -> Vec<String> {
-  vec![]
 }
 
 /// How user-supplied source patterns combine with workspace discovery.
@@ -234,23 +214,25 @@ pub struct DependencyGroup {
 pub(crate) struct RawRcfile {
   #[serde(rename = "$schema", skip_serializing)]
   _schema: Option<serde::de::IgnoredAny>,
-  #[serde(default = "empty_custom_types")]
-  pub custom_types: HashMap<String, CustomType>,
+  #[serde(default)]
+  pub custom_types: BTreeMap<String, CustomType>,
   #[serde(default)]
   pub dependency_groups: Vec<DependencyGroup>,
-  #[serde(default = "default_false")]
+  #[serde(default)]
   pub format_bugs: bool,
-  #[serde(default = "default_false")]
+  #[serde(default)]
   pub format_repository: bool,
-  #[serde(default = "default_indent")]
+  #[serde(default)]
   pub indent: Option<String>,
   #[serde(default = "default_max_concurrent_requests")]
   pub max_concurrent_requests: usize,
-  /// User-supplied value from the rcfile. `None` means "fall back to
-  /// pnpm-workspace.yaml or the default" — resolution happens in
-  /// `from_disk::resolve_minimum_release_age`.
+  /// `None` means "fall back to the package manager or the default", see
+  /// `registry::release_age::resolve`.
   #[serde(default)]
   pub minimum_release_age: Option<u64>,
+  /// `None` means "fall back to the package manager", see `registry::release_age::resolve`.
+  #[serde(default)]
+  pub minimum_release_age_exclude: Option<Vec<String>>,
   #[serde(default)]
   pub semver_groups: Vec<AnySemverGroup>,
   #[serde(default)]
@@ -263,12 +245,14 @@ pub(crate) struct RawRcfile {
   pub sort_first: Vec<String>,
   #[serde(default = "default_true")]
   pub sort_packages: bool,
-  #[serde(default = "default_source")]
+  #[serde(default)]
   pub source: Vec<String>,
   #[serde(default)]
   pub source_mode: SourceMode,
-  #[serde(default = "default_false")]
+  #[serde(default)]
   pub strict: bool,
+  #[serde(default)]
+  pub value_groups: Vec<AnyValueGroup>,
   #[serde(default)]
   pub version_groups: Vec<AnyVersionGroup>,
   #[serde(flatten)]
@@ -352,6 +336,9 @@ impl RawRcfile {
         }
       });
     });
+    self.value_groups.iter().enumerate().for_each(|(index, value)| {
+      errors.extend(value.unknown_field_errors(index));
+    });
     self.version_groups.iter().enumerate().for_each(|(index, value)| {
       value.unknown_fields.iter().for_each(|(key, _)| {
         if !key.starts_with("//") {
@@ -404,16 +391,21 @@ impl TryFrom<RawRcfile> for Rcfile {
       update_groups.push(UpdateGroup::from_config(group_config)?);
     }
 
+    let value_groups = raw
+      .value_groups
+      .into_iter()
+      .enumerate()
+      .map(|(index, group_config)| ValueGroup::from_config(group_config, index))
+      .collect::<Result<_, _>>()?;
+
     Ok(Rcfile {
       dependency_groups,
       format_bugs: raw.format_bugs,
       format_repository: raw.format_repository,
       indent: raw.indent,
       max_concurrent_requests: raw.max_concurrent_requests,
-      // `from_disk` re-resolves this against pnpm-workspace.yaml. The
-      // `try_from`-only paths (tests, `Rcfile::default()`) get the
-      // default here so consumers always see a `u64`.
-      minimum_release_age: raw.minimum_release_age.unwrap_or(DEFAULT_MINIMUM_RELEASE_AGE),
+      minimum_release_age: raw.minimum_release_age,
+      minimum_release_age_exclude: raw.minimum_release_age_exclude,
       semver_groups,
       sort_az: raw.sort_az,
       sort_exports: raw.sort_exports,
@@ -423,6 +415,7 @@ impl TryFrom<RawRcfile> for Rcfile {
       source_mode: raw.source_mode,
       strict: raw.strict,
       update_groups,
+      value_groups,
       version_groups: raw.version_groups,
       all_dependency_types,
     })
@@ -436,10 +429,12 @@ pub struct Rcfile {
   pub format_repository: bool,
   pub indent: Option<String>,
   pub max_concurrent_requests: usize,
-  /// Skip dependency updates published less than this many minutes ago.
-  /// `0` disables age filtering. Resolved with precedence:
-  /// rcfile → `pnpm-workspace.yaml` → `DEFAULT_MINIMUM_RELEASE_AGE`.
-  pub minimum_release_age: u64,
+  /// Skip dependency updates published less than this many minutes ago,
+  /// `0` disables age filtering. Resolved by `registry::release_age::resolve`.
+  pub minimum_release_age: Option<u64>,
+  /// Dependencies the age filter does not apply to, as names, globs or
+  /// `name@<versions>`. Resolved by `registry::release_age::resolve`.
+  pub minimum_release_age_exclude: Option<Vec<String>>,
   pub semver_groups: Vec<SemverGroup>,
   pub sort_az: Vec<String>,
   pub sort_exports: Vec<String>,
@@ -449,6 +444,9 @@ pub struct Rcfile {
   pub source_mode: SourceMode,
   pub strict: bool,
   pub update_groups: Vec<UpdateGroup>,
+  /// Applied in order to each package they match, later groups overwriting
+  /// earlier ones.
+  pub value_groups: Vec<ValueGroup>,
   pub version_groups: Vec<AnyVersionGroup>,
   /// All dependency types (built-in + custom). Computed after deserialization.
   pub all_dependency_types: Vec<DependencyType>,
@@ -467,14 +465,14 @@ impl Rcfile {
   /// Names of catalog dep types currently registered in `all_dependency_types`
   /// (e.g. `pnpmCatalog`, `bunCatalog`, `pnpmCatalog:react18`).
   ///
-  /// Filters by the `is_catalog_definition` flag — set to `true` only for
+  /// Filters by the dep type's `catalog` — set to `Some` only for
   /// built-in auto-generated catalog dep types. User `customTypes` named
   /// like `pnpmCatalogLike` are NOT picked up.
   pub(crate) fn catalog_dep_type_names(&self) -> Vec<String> {
     self
       .all_dependency_types
       .iter()
-      .filter(|dt| dt.is_catalog_definition)
+      .filter(|dt| dt.catalog.is_some())
       .map(|dt| dt.name.clone())
       .collect()
   }
@@ -497,11 +495,7 @@ impl Rcfile {
       .collect::<Result<Vec<_>, _>>()?;
     let catalog_dep_type_names = self.catalog_dep_type_names();
     if !catalog_dep_type_names.is_empty() {
-      all_groups.push(VersionGroup::CatalogDefs(CatalogDefsGroup {
-        selector: GroupSelector::new(vec![], catalog_dep_type_names, "Catalog Definitions".into(), vec![], vec![]),
-        dependencies: BTreeMap::new(),
-        severity: SeverityMap::new(),
-      }));
+      all_groups.push(VersionGroup::for_catalog_definitions(catalog_dep_type_names));
     }
     all_groups.push(VersionGroup::get_catch_all());
     Ok(all_groups)

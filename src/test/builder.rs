@@ -19,20 +19,26 @@
 use {
   super::mock,
   crate::{
-    catalogs,
+    catalog_strategy::CatalogStrategy,
     cli::UpdateTarget,
     context::Context,
-    disk::{Disk, File, PackageManager, detect_formatting, parse_yaml_file},
+    disk::{Disk, File, PackageManager, YarnFlavour, detect_formatting, parse_yaml_file},
+    env::Env,
+    errors::SynopkgError,
     registry::updates::RegistryUpdates,
     sources::Sources,
-    test::mock_tui::MockTui,
+    test::{
+      mock_disk::MockDiskIo,
+      mock_tui::MockTui,
+      registry_client::{MockFailure, RequestLog},
+    },
     visit_formatting::visit_formatting,
     visit_packages::visit_packages,
   },
   serde_json::{Value, json},
   std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
   },
 };
 
@@ -45,12 +51,16 @@ pub struct TestBuilder {
   config: Value,
   dependency_groups: Vec<Value>,
   package_manager: Option<PackageManager>,
+  yarn_berry: bool,
   packages: Vec<Value>,
   manifests_at: Vec<(String, Value)>,
   pnpm_yaml: Option<String>,
+  yarnrc_yaml: Option<String>,
+  package_manager_field: Option<String>,
   bun_root: Option<Value>,
   registry_updates: Option<Value>,
   registry_times: BTreeMap<String, HashMap<String, String>>,
+  registry_failures: Vec<(String, MockFailure)>,
   subcommand: Option<String>,
   semver_groups: Vec<Value>,
   strict: Option<bool>,
@@ -59,6 +69,22 @@ pub struct TestBuilder {
   version_groups: Vec<Value>,
   interactive: bool,
   tui: Option<MockTui>,
+  env: Option<Env>,
+  request_log: RequestLog,
+  without_registry_client: bool,
+  text_files: Vec<(PathBuf, String)>,
+  unreadable_files: Vec<PathBuf>,
+  unwritable_files: Vec<PathBuf>,
+  cli_flags: Vec<String>,
+}
+
+/// What `TestBuilder::run_command` leaves behind: the outcome of the
+/// command, and the disk it wrote to.
+pub struct CommandRun {
+  /// The `Context` after the command ran, or the error `synopkg` exits with
+  pub result: Result<Context, SynopkgError>,
+  /// Every file the command wrote is captured here
+  pub disk: MockDiskIo,
 }
 
 impl TestBuilder {
@@ -67,12 +93,16 @@ impl TestBuilder {
       config: json!({}),
       dependency_groups: vec![],
       package_manager: None,
+      yarn_berry: false,
       packages: vec![],
       manifests_at: vec![],
       pnpm_yaml: None,
+      yarnrc_yaml: None,
+      package_manager_field: None,
       bun_root: None,
       registry_updates: None,
       registry_times: BTreeMap::new(),
+      registry_failures: vec![],
       subcommand: None,
       semver_groups: vec![],
       strict: None,
@@ -81,19 +111,49 @@ impl TestBuilder {
       version_groups: vec![],
       interactive: false,
       tui: None,
+      env: None,
+      request_log: RequestLog::default(),
+      without_registry_client: false,
+      text_files: vec![],
+      unreadable_files: vec![],
+      unwritable_files: vec![],
+      cli_flags: vec![],
     }
+  }
+
+  /// The directory every relative test path is joined to, which is also the
+  /// working directory `synopkg` runs in.
+  pub fn root() -> PathBuf {
+    MockDiskIo::new().root().to_path_buf()
   }
 
   /// Inject pnpm-workspace.yaml content. The yaml lands as
   /// `Source::PnpmYaml` in `ctx.sources.all` (last slot). Catalog instances
   /// carry `descriptor.source_idx` pointing at that slot and the dep type
-  /// flag `is_catalog_definition == true`. Implies
+  /// `catalog` set. Implies
   /// `with_pnpm_package_manager()` so discovery actually runs.
   pub fn with_pnpm_catalogs(mut self, yaml_content: &str) -> Self {
     self.pnpm_yaml = Some(yaml_content.to_string());
     if self.package_manager.is_none() {
       self.package_manager = Some(PackageManager::Pnpm);
     }
+    self
+  }
+
+  /// Inject the root `.yarnrc.yml`. Implies `with_yarn_package_manager()` so
+  /// discovery actually runs, and Yarn Berry as the file does when detected.
+  pub fn with_yarn_catalogs(mut self, yaml_content: &str) -> Self {
+    self.yarnrc_yaml = Some(yaml_content.to_string());
+    if self.package_manager.is_none() {
+      self.package_manager = Some(PackageManager::Yarn);
+    }
+    self
+  }
+
+  /// Give the project a root package.json whose `packageManager` field is
+  /// `value`, such as `yarn@4.10.0`. Only the `run*` methods read it.
+  pub fn with_package_manager_field(mut self, value: &str) -> Self {
+    self.package_manager_field = Some(value.to_string());
     self
   }
 
@@ -146,6 +206,13 @@ impl TestBuilder {
   /// Set Context.package_manager = Some(PackageManager::Yarn).
   pub fn with_yarn_package_manager(mut self) -> Self {
     self.package_manager = Some(PackageManager::Yarn);
+    self
+  }
+
+  /// Set Context.package_manager = Some(PackageManager::Yarn), with a Yarn 2+ yarn.lock.
+  pub fn with_yarn_berry_package_manager(mut self) -> Self {
+    self.package_manager = Some(PackageManager::Yarn);
+    self.yarn_berry = true;
     self
   }
 
@@ -215,9 +282,22 @@ impl TestBuilder {
     self
   }
 
+  /// Make the mock registry fail requests for the dependency `internal_name`: with an HTTP status, or
+  /// before any status arrives.
+  pub fn with_registry_failure(mut self, internal_name: &str, failure: MockFailure) -> Self {
+    self.registry_failures.push((internal_name.to_string(), failure));
+    self
+  }
+
   /// Inject a `MockTui` for interactive `update` runs.
   pub fn with_tui(mut self, tui: MockTui) -> Self {
     self.tui = Some(tui);
+    self
+  }
+
+  /// Pass `flag`, such as `--check`, to the simulated CLI invocation.
+  pub fn with_flag(mut self, flag: &str) -> Self {
+    self.cli_flags.push(flag.to_string());
     self
   }
 
@@ -225,6 +305,45 @@ impl TestBuilder {
   pub fn with_interactive(mut self) -> Self {
     self.interactive = true;
     self
+  }
+
+  /// The environment `synopkg` sees. Defaults to an empty one, so no test
+  /// depends on the machine it runs on.
+  pub fn with_env(mut self, env: Env) -> Self {
+    self.env = Some(env);
+    self
+  }
+
+  /// Add a raw text file such as `.npmrc` or `.yarnrc.yml`. A relative path
+  /// is joined to `TestBuilder::root()`; an absolute one is used as given.
+  pub fn with_text_file(mut self, path: impl AsRef<Path>, contents: &str) -> Self {
+    self.text_files.push((path.as_ref().to_path_buf(), contents.to_string()));
+    self
+  }
+
+  /// Make reading `path` fail, as if the file exists but cannot be read.
+  pub fn with_unreadable_file(mut self, path: impl AsRef<Path>) -> Self {
+    self.unreadable_files.push(path.as_ref().to_path_buf());
+    self
+  }
+
+  /// Make writing `path` fail, as if the file exists but is read-only.
+  pub fn with_unwritable_file(mut self, path: impl AsRef<Path>) -> Self {
+    self.unwritable_files.push(path.as_ref().to_path_buf());
+    self
+  }
+
+  /// Run `synopkg` with no registry client, as `main` does for every
+  /// subcommand but `update`.
+  pub fn without_registry_client(mut self) -> Self {
+    self.without_registry_client = true;
+    self
+  }
+
+  /// A handle to every request the mock registry client receives. Take it
+  /// before `run`, read it after.
+  pub fn request_log(&self) -> RequestLog {
+    self.request_log.clone()
   }
 
   pub fn with_config(mut self, config: Value) -> Self {
@@ -266,16 +385,31 @@ impl TestBuilder {
   /// `visit_packages`. Use when a test needs the per-version time data
   /// (e.g. `update::build_update_rows` consumers).
   pub async fn run_with_updates(self) -> (Context, Option<RegistryUpdates>) {
-    use {
-      crate::{
-        cli::Cli,
-        registry::client::RegistryClient,
-        synopkg,
-        test::{mock_disk::MockDiskIo, registry_client::MockRegistryClient},
-      },
-      std::sync::Arc,
-    };
+    self.try_run_with_updates().await.expect("synopkg analyse/inspect failed")
+  }
 
+  /// Like `run_with_updates`, but hands back the error `synopkg` returns.
+  pub async fn try_run_with_updates(self) -> Result<(Context, Option<RegistryUpdates>), SynopkgError> {
+    let disk = self.mock_disk();
+    self.try_run_in(&disk).await
+  }
+
+  /// Run the whole command as `synopkg` does, from reading the config file
+  /// to the side-effects of the subcommand, such as writing files. Unlike
+  /// `run`, which only inspects. Pass `--dry-run`, `--check` and other flags
+  /// with `with_flag`.
+  pub async fn run_command(mut self) -> CommandRun {
+    let disk = self.mock_disk();
+    let tui = self.tui.take().unwrap_or_else(MockTui::select_all);
+    let result = match self.try_run_in(&disk).await {
+      Ok((ctx, registry_updates)) => crate::synopkg::run(ctx, registry_updates, &disk, &tui),
+      Err(error) => Err(error),
+    };
+    CommandRun { result, disk }
+  }
+
+  /// The files of the project, as `synopkg` finds them on disk.
+  fn mock_disk(&self) -> MockDiskIo {
     let mut disk = MockDiskIo::new();
 
     // Add package.json files at packages/{name}/package.json
@@ -290,10 +424,20 @@ impl TestBuilder {
       disk.add_json(path, json);
     }
 
-    // Synthetic Bun root + bun.lock to trigger PM=Bun + catalog discovery.
-    if let Some(ref root) = self.bun_root {
-      disk.add_json("package.json", root);
-      disk.add_file("bun.lock", "{}".to_string());
+    // Synthetic root package.json, plus bun.lock for a Bun root to trigger PM=Bun + catalog discovery.
+    if self.bun_root.is_some() || self.package_manager_field.is_some() {
+      let mut root = self.bun_root.clone().unwrap_or_else(|| json!({"name": "root", "version": "0.0.0"}));
+      if let Some(ref field) = self.package_manager_field {
+        root["packageManager"] = json!(field);
+      }
+      disk.add_json("package.json", &root);
+      if self.bun_root.is_some() {
+        disk.add_file("bun.lock", "{}".to_string());
+      }
+    }
+
+    if let Some(ref yaml) = self.yarnrc_yaml {
+      disk.add_file(".yarnrc.yml", yaml.clone());
     }
 
     // Synthetic pnpm-workspace.yaml + pnpm-lock.yaml to trigger PM=Pnpm + discovery.
@@ -309,9 +453,20 @@ impl TestBuilder {
         Some(PackageManager::Pnpm) => disk.add_file("pnpm-lock.yaml", "lockfileVersion: '6.0'\n".to_string()),
         Some(PackageManager::Bun) => disk.add_file("bun.lock", "{}".to_string()),
         Some(PackageManager::Npm) => disk.add_file("package-lock.json", "{}".to_string()),
+        Some(PackageManager::Yarn) if self.yarn_berry => disk.add_file("yarn.lock", "__metadata:\n  version: 8\n".to_string()),
         Some(PackageManager::Yarn) => disk.add_file("yarn.lock", "".to_string()),
         Some(PackageManager::Unknown) | None => {}
       }
+    }
+
+    for (path, contents) in &self.text_files {
+      disk.add_file(&path.to_string_lossy(), contents.clone());
+    }
+    for path in &self.unreadable_files {
+      disk.fail_read_at(&path.to_string_lossy());
+    }
+    for path in &self.unwritable_files {
+      disk.fail_write_at(&path.to_string_lossy());
     }
 
     // Add .synopkgrc if config has custom settings
@@ -319,6 +474,14 @@ impl TestBuilder {
     if config != json!({}) {
       disk.add_json(".synopkgrc", &config);
     }
+    disk
+  }
+
+  async fn try_run_in(self, disk: &MockDiskIo) -> Result<(Context, Option<RegistryUpdates>), SynopkgError> {
+    use {
+      crate::{cli::Cli, registry::client::RegistryClient, synopkg, test::registry_client::MockRegistryClient},
+      std::sync::Arc,
+    };
 
     let subcommand = self
       .subcommand
@@ -339,22 +502,26 @@ impl TestBuilder {
     if self.interactive {
       args.push("--interactive".into());
     }
+    args.extend(self.cli_flags.iter().cloned());
 
     let mut mock = if let Some(ref updates) = self.registry_updates {
       MockRegistryClient::from_json(updates.clone())
     } else {
       MockRegistryClient::from_json(json!({}))
-    };
+    }
+    .with_request_log(self.request_log.clone());
     for (name, times) in &self.registry_times {
       mock = mock.with_times(name, times.clone());
     }
-    let registry_client: Arc<dyn RegistryClient> = Arc::new(mock);
+    for (name, failure) in &self.registry_failures {
+      mock = mock.with_failure(name, *failure);
+    }
+    let registry_client: Option<Arc<dyn RegistryClient>> =
+      (!self.without_registry_client).then(|| Arc::new(mock) as Arc<dyn RegistryClient>);
+    let env = self.env.unwrap_or_else(|| Env::from_pairs("linux", Vec::<(String, String)>::new()));
 
     let cli = Cli::parse(&args).expect("Cli::parse failed");
-    let (ctx, registry_updates) = synopkg::synopkg(cli, &disk, &registry_client)
-      .await
-      .expect("synopkg analyse/inspect failed");
-    (ctx, registry_updates)
+    synopkg::synopkg(cli, disk, &env, registry_client).await
   }
 
   pub fn build(self) -> Context {
@@ -372,7 +539,7 @@ impl TestBuilder {
         UpdateTarget::Patch => config.cli.target = UpdateTarget::Patch,
       }
     }
-    let dep_types = catalogs::make_catalog_dep_types(&disk).unwrap_or_default();
+    let dep_types = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_or_default();
     Context::create(config, disk, sources, dep_types)
   }
 
@@ -390,7 +557,7 @@ impl TestBuilder {
     let mut config = mock::config_from_mock(self.build_config());
     let disk = self.build_disk();
     let sources = build_sources(&disk);
-    let dep_types = catalogs::make_catalog_dep_types(&disk).unwrap_or_default();
+    let dep_types = CatalogStrategy::of(&disk).dep_types(&disk).unwrap_or_default();
 
     if let Some(target) = self.update_target {
       match target {
@@ -453,6 +620,10 @@ impl TestBuilder {
       .pnpm_yaml
       .as_ref()
       .and_then(|raw| parse_yaml_file(raw.clone(), PathBuf::from("/test/pnpm-workspace.yaml")));
+    let yarnrc = self
+      .yarnrc_yaml
+      .as_ref()
+      .and_then(|raw| parse_yaml_file(raw.clone(), PathBuf::from("/test/.yarnrc.yml")));
     Disk {
       cwd,
       lerna_json: None,
@@ -460,6 +631,12 @@ impl TestBuilder {
       package_json_root_idx,
       package_manager: self.package_manager,
       pnpm_workspace,
+      yarn_flavour: match (self.package_manager, self.yarn_berry || self.yarnrc_yaml.is_some()) {
+        (Some(PackageManager::Yarn), true) => Some(YarnFlavour::Berry),
+        (Some(PackageManager::Yarn), false) => Some(YarnFlavour::Classic),
+        _ => None,
+      },
+      yarnrc,
     }
   }
 }

@@ -42,7 +42,7 @@ function buildWebSiteSchema() {
 }
 
 /**
- * Person schema for homepage (Jamie Mason as author).
+ * Person schema for homepage (Md Sulaiman as author).
  * https://schema.org/Person
  */
 function buildPersonSchema() {

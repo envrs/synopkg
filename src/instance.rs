@@ -1,10 +1,15 @@
 pub mod instance_state;
+mod link;
+mod name;
+mod preferred_range;
 pub mod severity;
+mod update_name;
 
 pub use {
   instance_state::{
     FixableInstance, InstanceState, InvalidInstance, SemverGroupAndVersionConflict, SuspectInstance, UnfixableInstance, ValidInstance,
   },
+  name::Name,
   severity::Severity,
 };
 
@@ -17,20 +22,10 @@ mod source_idx_test;
 
 use {
   crate::{
-    dependency::{DependencyType, Strategy, UpdateUrl},
-    disk::Disk,
-    rcfile::update_group::UpdatePolicy,
-    semver_range::SemverRange,
-    source::Source,
-    sources::SourceIdx,
-    specifier::Specifier,
+    catalog_name::CatalogName, dependency::DependencyType, rcfile::update_group::UpdatePolicy, semver_range::SemverRange,
+    sources::SourceIdx, specifier::Specifier,
   },
-  log::debug,
-  std::{
-    cell::RefCell,
-    path::{Path, PathBuf},
-    rc::Rc,
-  },
+  std::{cell::RefCell, rc::Rc},
 };
 
 /// Index into the Context.instances arena.
@@ -52,13 +47,23 @@ pub struct InstanceDescriptor {
   /// goes here in place of the actual dependency name. Only used when
   /// allocating an `Instance` to a `Dependency`; the original `name` is
   /// otherwise preserved.
-  pub internal_name: String,
+  pub internal_name: Name,
   /// Whether this dependency's NAME matches a local package name (e.g.
   /// package "foo" depends on "bar", and "bar" is also a local package).
   /// Distinct from `Instance::is_local_instance` (which means this instance
   /// IS a local package's own version declaration).
   pub is_local_dependency: bool,
-  pub name: String,
+  /// Set when this is an override whose version no version group decides.
+  pub override_exemption: Option<OverrideExemption>,
+  /// The key as written in the file; used to find the entry on disk and in ids.
+  pub key: Name,
+  /// The name of the dependency: the target of a pnpm or npm override key, or else
+  /// the key as written in the file. One `Rc` is shared by every instance of
+  /// that name.
+  pub name: Name,
+  /// JSON pointer to the entry when it is nested deeper than a key of the
+  /// dependency type's path, such as an npm override under a parent.
+  pub write_pointer: Option<Name>,
   /// Index into `Sources::all` for the file this instance was read from. For
   /// catalog defs this points at the holding file (pnpm yaml or the Bun root
   /// pkg.json); for regular declarations it points at the consuming
@@ -66,6 +71,28 @@ pub struct InstanceDescriptor {
   pub source_idx: SourceIdx,
   /// The original specifier, never mutated.
   pub specifier: Rc<Specifier>,
+}
+
+/// Why an override is left out of the versions a version group keeps the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverrideExemption {
+  /// A pnpm or npm override or a yarn resolution which applies only under a parent or to a range of the target
+  Scoped,
+  /// A pnpm override of `-`, which removes the dependency
+  Removal,
+  /// An override of `$name`, which refers to the version of a root dependency
+  RootReference,
+}
+
+impl OverrideExemption {
+  /// The state of an instance which is exempt for this reason.
+  pub fn status(self) -> ValidInstance {
+    match self {
+      Self::Scoped => ValidInstance::IsScopedOverride,
+      Self::Removal => ValidInstance::IsOverrideRemoval,
+      Self::RootReference => ValidInstance::IsOverrideReference,
+    }
+  }
 }
 
 /// A single occurrence of a dependency in the project.
@@ -96,15 +123,31 @@ pub struct Instance {
 }
 
 impl Instance {
+  #[cfg(test)]
   pub fn new(
     descriptor: InstanceDescriptor,
     package_name: &str,
     preferred_semver_range: Option<SemverRange>,
     preferred_update_policy: Option<UpdatePolicy>,
   ) -> Instance {
-    let dependency_type_name = &descriptor.dependency_type.path;
-    let id = format!("{} in {} of {}", descriptor.name, dependency_type_name, package_name);
-    let is_local_instance = dependency_type_name == "/version";
+    let id = Self::format_id(&descriptor.key, &descriptor.dependency_type.path, package_name);
+    Self::with_id(descriptor, id, preferred_semver_range, preferred_update_policy)
+  }
+
+  /// The `InstanceId` of the dependency called `name`, found at
+  /// `dependency_type_path` in the package called `package_name`.
+  pub fn format_id(name: &str, dependency_type_path: &str, package_name: &str) -> InstanceId {
+    format!("{name} in {dependency_type_path} of {package_name}")
+  }
+
+  /// `new`, for an `id` which `format_id` has already produced.
+  pub fn with_id(
+    descriptor: InstanceDescriptor,
+    id: InstanceId,
+    preferred_semver_range: Option<SemverRange>,
+    preferred_update_policy: Option<UpdatePolicy>,
+  ) -> Instance {
+    let is_local_instance = descriptor.dependency_type.path == "/version";
     Instance {
       descriptor,
       expected_specifier: RefCell::new(None),
@@ -117,53 +160,10 @@ impl Instance {
     }
   }
 
-  /// Check if a link: specifier resolves to the given local package's directory.
-  ///
-  /// Examples:
-  /// - "link:../package-a" from /packages/package-b/package.json -> /packages/package-a
-  /// - "link:../../elsewhere/package-a" from /packages/package-b/package.json -> /elsewhere/package-a
-  ///
-  /// pnpm catalog instances do not live in a package.json, so a `Link`
-  /// specifier sourced from one cannot resolve to a local package — this
-  /// returns `false` in that case.
-  pub fn link_resolves_to_local_package(&self, local_instance: &Instance, sources: &[Source], disk: &Disk) -> bool {
-    if let Specifier::Link(link) = &*self.descriptor.specifier {
-      let self_idx = self.source_idx();
-      let local_idx = local_instance.source_idx();
-      let Source::Package {
-        file_idx: consuming_idx, ..
-      } = &sources[self_idx.0]
-      else {
-        return false;
-      };
-      let Source::Package { file_idx: local_idx, .. } = &sources[local_idx.0] else {
-        return false;
-      };
-      let consuming_package_path = &disk.package_json_files[*consuming_idx].filepath;
-      let consuming_package_dir = consuming_package_path.parent().unwrap_or_else(|| Path::new(""));
-      let link_path = link.raw.strip_prefix("link:").unwrap_or(&link.raw);
-      let resolved_link_path = consuming_package_dir.join(link_path);
-      let local_package_path = &disk.package_json_files[*local_idx].filepath;
-      let local_package_dir = local_package_path.parent().unwrap_or_else(|| Path::new(""));
-
-      if let (Ok(resolved_canonical), Ok(local_canonical)) = (resolved_link_path.canonicalize(), local_package_dir.canonicalize()) {
-        resolved_canonical == local_canonical
-      } else {
-        let normalized_resolved = Self::normalize_path(&resolved_link_path);
-        let normalized_local = Self::normalize_path(local_package_dir);
-        normalized_resolved == normalized_local
-      }
-    } else {
-      false
-    }
-  }
-
   /// Whether this instance was sourced from a catalog (pnpm or Bun) rather
-  /// than a regular package.json dependency. Reads the dep type's
-  /// `is_catalog_definition` flag — set by `make_catalog_dep_types` for
-  /// auto-generated `pnpmCatalog*` / `bunCatalog*` dep types.
+  /// than a regular package.json dependency.
   pub fn is_catalog_instance(&self) -> bool {
-    self.descriptor.dependency_type.is_catalog_definition
+    self.catalog_name().is_some()
   }
 
   /// Index into `Sources::all` for the file this instance reads from.
@@ -171,44 +171,10 @@ impl Instance {
     self.descriptor.source_idx
   }
 
-  /// Catalog name (`"default"` or named) for catalog instances; `None` for
-  /// regular non-catalog instances. Derives the name cheaply from the dep
-  /// type's `name` (no allocation).
-  pub fn catalog_name(&self) -> Option<&str> {
-    if self.is_catalog_instance() {
-      Some(crate::sources::parse_catalog_name(&self.descriptor.dependency_type.name))
-    } else {
-      None
-    }
-  }
-
-  /// Build the `catalog:` / `catalog:{name}` target specifier this catalog
-  /// definition represents. Returns `None` for non-catalog instances.
-  pub fn catalog_target_specifier(&self) -> Option<Rc<Specifier>> {
-    self.catalog_name().map(|name| {
-      let raw = if name == "default" {
-        "catalog:".to_string()
-      } else {
-        format!("catalog:{name}")
-      };
-      Specifier::new(&raw)
-    })
-  }
-
-  /// Normalize a path by resolving . and .. components.
-  /// Does not require the path to exist on the filesystem.
-  fn normalize_path(path: &Path) -> PathBuf {
-    let mut components = Vec::new();
-    for component in path.components() {
-      match component {
-        std::path::Component::ParentDir => {
-          components.pop();
-        }
-        std::path::Component::CurDir => {}
-        _ => components.push(component),
-      }
-    }
-    components.iter().collect()
+  /// Catalog name for catalog instances; `None` for regular non-catalog
+  /// instances.
+  pub fn catalog_name(&self) -> Option<&CatalogName> {
+    self.descriptor.dependency_type.catalog.as_ref()
   }
 
   /// Record what synopkg has determined the state of this instance is and what
@@ -263,24 +229,30 @@ impl Instance {
     self.state.borrow().is_valid()
   }
 
-  pub fn is_invalid(&self) -> bool {
-    self.state.borrow().is_invalid()
-  }
-
-  pub fn is_suspect(&self) -> bool {
-    self.state.borrow().is_suspect()
-  }
-
-  pub fn is_fixable(&self) -> bool {
-    self.state.borrow().is_fixable()
+  /// Is this instance of a dependency used in the same way as `other`
+  /// instance of it, so that a report says the same of both apart from
+  /// which file each is in? Compares everything else a report shows: the
+  /// name, kind of dependency, specifier, semver group, state, severity and
+  /// expected specifier. Most instances of a dependency are alike, which
+  /// lets what is printed for one be reused for the rest.
+  pub fn is_used_like(&self, other: &Instance) -> bool {
+    Rc::ptr_eq(&self.descriptor.specifier, &other.descriptor.specifier)
+      && Rc::ptr_eq(&self.descriptor.dependency_type, &other.descriptor.dependency_type)
+      && self.descriptor.key == other.descriptor.key
+      && self.descriptor.name == other.descriptor.name
+      && self.descriptor.internal_name == other.descriptor.internal_name
+      && self.preferred_semver_range == other.preferred_semver_range
+      && *self.severity.borrow() == *other.severity.borrow()
+      && *self.state.borrow() == *other.state.borrow()
+      && match (&*self.expected_specifier.borrow(), &*other.expected_specifier.borrow()) {
+        (Some(a), Some(b)) => a.get_raw() == b.get_raw(),
+        (None, None) => true,
+        _ => false,
+      }
   }
 
   pub fn is_banned(&self) -> bool {
     self.state.borrow().is_banned()
-  }
-
-  pub fn is_unfixable(&self) -> bool {
-    self.state.borrow().is_unfixable()
   }
 
   pub fn is_outdated(&self) -> bool {
@@ -296,198 +268,8 @@ impl Instance {
     self.descriptor.specifier.get_raw() == expected.get_raw()
   }
 
-  /// Does this instance belong to a `WithRange` semver group?
-  pub fn must_match_preferred_semver_range(&self) -> bool {
-    self.preferred_semver_range.is_some()
-  }
-
-  /// Does this instance belong to a `WithRange` semver group and which prefers
-  /// a semver range other than the given range?
-  ///
-  /// This is a convenience method for the common case where a preferred semver
-  /// range only matters if what is preferred is not the same as the expected
-  /// version of a dependency which you are trying to synchronise to
-  pub fn must_match_preferred_semver_range_which_is_not(&self, needed_range: &SemverRange) -> bool {
-    self.must_match_preferred_semver_range() && !self.preferred_semver_range_is(needed_range)
-  }
-
-  /// Does this instance belong to a `WithRange` semver group and which prefers
-  /// a semver range other than that used by the given specifier?
-  pub fn must_match_preferred_semver_range_which_differs_to(&self, other_specifier: &Rc<Specifier>) -> bool {
-    other_specifier
-      .get_semver_range()
-      .is_some_and(|range_of_other_specifier| self.must_match_preferred_semver_range_which_is_not(&range_of_other_specifier))
-  }
-
-  /// Is the given semver range the preferred semver range for this instance?
-  pub fn preferred_semver_range_is(&self, range: &SemverRange) -> bool {
-    self.preferred_semver_range.as_ref().map(|r| r == range).unwrap_or(false)
-  }
-
-  /// Does this instance belong to a `WithRange` semver group and also have a
-  /// specifier which matches its preferred semver range?
-  pub fn matches_preferred_semver_range(&self) -> bool {
-    self
-      .preferred_semver_range
-      .as_ref()
-      .map(|preferred_semver_range| self.descriptor.specifier.get_semver_range().as_ref() == Some(preferred_semver_range))
-      .unwrap_or(false)
-  }
-
-  /// Get the expected version specifier for this instance with the semver
-  /// group's preferred range applied
-  pub fn get_specifier_with_preferred_semver_range(&self) -> Option<Rc<Specifier>> {
-    self
-      .preferred_semver_range
-      .as_ref()
-      .and_then(|preferred_semver_range| self.descriptor.specifier.with_range(preferred_semver_range))
-  }
-
-  pub fn get_update_url(&self) -> Option<UpdateUrl> {
-    if !self.is_local_instance {
-      let internal_name = &self.descriptor.internal_name;
-      let actual_name = &self.descriptor.name;
-      let raw = self.descriptor.specifier.get_raw();
-      match &*self.descriptor.specifier {
-        Specifier::Alias(alias) => {
-          let aliased_name = &alias.name;
-          if !aliased_name.is_empty() {
-            if aliased_name.starts_with("@jsr/") {
-              Some(UpdateUrl {
-                internal_name: internal_name.clone(),
-                url: format!("https://npm.jsr.io/{aliased_name}"),
-              })
-            } else if aliased_name == actual_name {
-              Some(UpdateUrl {
-                internal_name: internal_name.clone(),
-                url: format!("https://registry.npmjs.org/{actual_name}"),
-              })
-            } else {
-              debug!(
-                "'{aliased_name}' in '{raw}' does not equal the instance name '{actual_name}', skipping update as this might create mismatches"
-              );
-              None
-            }
-          } else {
-            None
-          }
-        }
-        Specifier::Exact(_) | Specifier::Range(_) | Specifier::Major(_) | Specifier::Minor(_) | Specifier::Latest(_) => {
-          if actual_name.starts_with("@jsr/") {
-            Some(UpdateUrl {
-              internal_name: internal_name.clone(),
-              url: format!("https://npm.jsr.io/{actual_name}"),
-            })
-          } else {
-            Some(UpdateUrl {
-              internal_name: internal_name.clone(),
-              url: format!("https://registry.npmjs.org/{actual_name}"),
-            })
-          }
-        }
-        _ => None,
-      }
-    } else {
-      None
-    }
-  }
-
-  /// Does this instance's specifier match the specifier of every one of the
-  /// given instances?
-  pub fn already_satisfies_all(&self, indices: &[InstanceIdx], arena: &[Instance]) -> bool {
-    !matches!(&*self.descriptor.specifier, Specifier::None)
-      && self.descriptor.specifier.satisfies_all(
-        &indices
-          .iter()
-          .map(|idx| Rc::clone(&arena[idx.0].descriptor.specifier))
-          .collect::<Vec<_>>(),
-      )
-  }
-
-  /// Does this instance have the same major version as all other instances?
-  /// Semver ranges are not taken into account.
-  pub fn already_has_same_major_as_all(&self, indices: &[InstanceIdx], arena: &[Instance]) -> bool {
-    if matches!(&*self.descriptor.specifier, Specifier::None) {
-      return false;
-    }
-    match self.descriptor.specifier.get_node_version() {
-      None => false,
-      Some(a) => indices.iter().all(|idx| {
-        let other_instance = &arena[idx.0];
-        if matches!(&*other_instance.descriptor.specifier, Specifier::None) {
-          return false;
-        }
-        match other_instance.descriptor.specifier.get_node_version() {
-          None => false,
-          Some(b) => a.major == b.major,
-        }
-      }),
-    }
-  }
-
-  /// Does this instance have the same major.minor version as all other
-  /// instances? Semver ranges are not taken into account.
-  pub fn already_has_same_minor_number_as_all(&self, indices: &[InstanceIdx], arena: &[Instance]) -> bool {
-    if matches!(&*self.descriptor.specifier, Specifier::None) {
-      return false;
-    }
-    match self.descriptor.specifier.get_node_version() {
-      None => false,
-      Some(a) => indices.iter().all(|idx| {
-        let other_instance = &arena[idx.0];
-        if matches!(&*other_instance.descriptor.specifier, Specifier::None) {
-          return false;
-        }
-        match other_instance.descriptor.specifier.get_node_version() {
-          None => false,
-          Some(b) => a.major == b.major && a.minor == b.minor,
-        }
-      }),
-    }
-  }
-
-  /// Will this instance's specifier, once fixed to match its semver group,
-  /// satisfy the given specifier?
-  pub fn specifier_with_preferred_semver_range_will_satisfy(&self, other: &Rc<Specifier>) -> bool {
-    self
-      .get_specifier_with_preferred_semver_range()
-      .map(|specifier| {
-        if let (Some(spec_range), Some(other_range)) = (specifier.get_node_range(), other.get_node_range()) {
-          spec_range.allows_any(&other_range)
-        } else {
-          false
-        }
-      })
-      .unwrap_or(false)
-  }
-
-  /// Delete this instance from its underlying `Source`. No-op for
-  /// `PnpmYaml`-sourced instances (pnpm catalog removal lands with the
-  /// Banned-catalog work).
-  pub fn remove(&self, disk: &mut Disk, source: &Source) {
-    let Source::Package { file_idx, .. } = source else {
-      debug!("Cannot remove pnpm catalog instance from a package.json");
-      return;
-    };
-    let file = &mut disk.package_json_files[*file_idx];
-    match self.descriptor.dependency_type.strategy {
-      Strategy::NameAndVersionProps | Strategy::NamedVersionString | Strategy::UnnamedVersionString => {
-        let path_to_prop = &self.descriptor.dependency_type.path;
-        if let Some(parent_path) = path_to_prop.rfind('/') {
-          let parent_pointer = &path_to_prop[..parent_path];
-          let prop_name = &path_to_prop[parent_path + 1..];
-          crate::disk::remove_prop(file, parent_pointer, prop_name);
-        } else if path_to_prop == "/" {
-          debug!("Cannot remove root property");
-        }
-      }
-      Strategy::VersionsByName => {
-        let path_to_obj = &self.descriptor.dependency_type.path;
-        crate::disk::remove_prop(file, path_to_obj, &self.descriptor.name);
-      }
-      Strategy::InvalidConfig => {
-        unreachable!("unrecognised strategy");
-      }
-    };
+  /// Does this instance's specifier match every one of `specifiers`?
+  pub fn already_satisfies_all(&self, specifiers: &[Rc<Specifier>]) -> bool {
+    !matches!(&*self.descriptor.specifier, Specifier::None) && self.descriptor.specifier.satisfies_all(specifiers)
   }
 }

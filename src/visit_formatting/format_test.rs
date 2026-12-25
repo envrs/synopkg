@@ -18,6 +18,20 @@ fn formats_bugs_into_github_shorthand() {
 }
 
 #[test]
+fn leaves_bugs_with_more_than_a_url_alone() {
+  assert_eq!(
+    get_formatted_bugs(&mock::package_json_from_value(json!({
+      "name": "a",
+      "bugs": {
+        "url": "https://github.com/User/repo/issues",
+        "email": "bugs@example.com"
+      }
+    }))),
+    None
+  );
+}
+
+#[test]
 fn formats_repository_into_gitlab_shorthand() {
   assert_eq!(
     get_formatted_repository(&mock::package_json_from_value(json!({
@@ -82,6 +96,33 @@ fn sorts_conditional_exports() {
       "default": "./default.cjs",
     })),
   )
+}
+
+#[test]
+fn keeps_the_order_of_unknown_conditions_when_moving_default_last() {
+  let exports = json!({
+    "types": "./index.d.ts",
+    "default": "./index.js",
+    "custom1": "./custom1.js",
+    "custom2": "./custom2.js",
+  });
+  let sorted = get_sorted_exports(&mock::rcfile(), &json!({ "name": "a", "exports": exports })).unwrap();
+  let keys: Vec<_> = sorted.as_object().unwrap().keys().cloned().collect();
+  assert_eq!(keys, ["types", "custom1", "custom2", "default"]);
+  assert_eq!(
+    get_sorted_exports(&mock::rcfile(), &json!({ "name": "a", "exports": sorted })),
+    None,
+    "sorting what was sorted changes nothing"
+  );
+}
+
+#[test]
+fn sorts_named_properties_first_keeping_the_order_of_the_rest() {
+  let rcfile = mock::rcfile_from_mock(json!({ "sortFirst": ["name", "version"], "sortPackages": false }));
+  let contents = json!({ "c": 1, "version": "1.0.0", "a": 1, "name": "pkg", "b": 1 });
+  let sorted = get_sorted_first(&rcfile, &contents).unwrap();
+  let keys: Vec<_> = sorted.as_object().unwrap().keys().cloned().collect();
+  assert_eq!(keys, ["name", "version", "c", "a", "b"]);
 }
 
 #[test]

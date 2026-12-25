@@ -1,21 +1,43 @@
+//! The `Context`: everything known about the project, which every command
+//! is given.
+//!
+//! `Context::create` makes one in four steps. Reading the instances is
+//! `Sources::read_instances`; the other three each have a module here:
+//! `groups` (the groups of the config file), `memberships` (which groups
+//! each instance belongs to) and `assemble` (creating the instances and
+//! gathering them into their version groups).
+
 use {
   crate::{
+    catalog_name::CatalogName,
+    catalog_strategy::CatalogStrategy,
     cli::Cli,
     dependency::DependencyType,
     disk::{Disk, PackageManager},
-    errors::{UnsupportedConfigError, UnsupportedConfigErrors},
-    instance::{Instance, InstanceDescriptor, InstanceIdx},
-    rcfile::{Rcfile, from_disk::RcfileError, validate_raw_dep_types},
-    sources::Sources,
-    version_group::{VersionGroup, VersionGroupBehavior},
+    errors::SynopkgError,
+    instance::Instance,
+    rcfile::{Rcfile, from_disk::RcfileError},
+    registry::config::{ConfigWarning, RegistryConfig},
+    sources::{InstancesRead, Sources},
+    version_group::VersionGroup,
   },
-  std::mem,
+  std::{collections::HashMap, mem},
   thiserror::Error,
 };
 
+mod assemble;
 #[cfg(test)]
 #[path = "context_test.rs"]
 mod context_test;
+mod groups;
+mod memberships;
+mod write;
+
+use {
+  assemble::assemble_instances,
+  groups::Groups,
+  memberships::{GroupMembership, GroupedNames, find_memberships},
+};
 
 #[derive(Debug, Error)]
 pub enum ContextError {
@@ -32,11 +54,19 @@ pub struct Config {
 /// The central data structure that owns all project data.
 #[derive(Debug)]
 pub struct Context {
+  pub catalog_strategy: CatalogStrategy,
+  /// The catalogs which define each dependency, by its real name, whatever
+  /// the CLI filters.
+  pub catalogs_by_dependency: HashMap<String, Vec<CatalogName>>,
   pub config: Config,
   /// Mutation goes through `ctx.disk.package_json_files[idx]` or
   /// `ctx.disk.pnpm_workspace`.
   pub disk: Disk,
   pub instances: Vec<Instance>,
+  /// Read only for `update`; the default config otherwise.
+  pub registry_config: RegistryConfig,
+  /// Registry config lines which are read but never acted on.
+  pub config_warnings: Vec<ConfigWarning>,
   /// Sole owner of every `Source` reference. Pnpm yaml is a unit-variant
   /// slot; the actual file lives on `disk.pnpm_workspace`.
   pub sources: Sources,
@@ -44,137 +74,80 @@ pub struct Context {
 }
 
 impl Context {
-  /// Read all configuration and package.json files, collect all dependency
-  /// instances, and assign them to version groups.
+  /// Collect every instance of every dependency in the sources and assign
+  /// each to its groups. In four steps:
+  ///
+  /// 1. The groups are made from the config file (`Groups::from_config`).
+  /// 2. Every instance is read from the sources (`Sources::read_instances`).
+  /// 3. Each instance's groups are found (`find_memberships`).
+  /// 4. The instances are created and gathered into the dependencies of their version groups (`assemble_instances`).
   pub fn create(mut config: Config, disk: Disk, sources: Sources, dep_types: Vec<DependencyType>) -> Result<Self, ContextError> {
     // Append catalog dep types BEFORE validation or version-group construction
     // — user-referenced catalog dep types (e.g. `pnpmCatalog:react18`) must
     // resolve here.
     config.rcfile.all_dependency_types.extend(dep_types);
+    let mut groups = Groups::from_config(&mut config, &sources)?;
 
-    // Validate every dep-type-filter selector against the post-discovery list.
-    validate_post_discovery(&config.rcfile)
-      .map_err(|err| vec![err])
-      .map_err(UnsupportedConfigErrors)
-      .map_err(RcfileError::UnsupportedConfig)
-      .map_err(ContextError::RcfileError)?;
+    let read = if config.cli.subcommand.reads_instances() {
+      sources.read_instances(&disk, &config.rcfile.all_dependency_types)
+    } else {
+      InstancesRead::default()
+    };
 
-    // Auto-injects `CatalogDefs` when catalog dep types exist.
-    let dependency_groups = mem::take(&mut config.rcfile.dependency_groups);
-    let semver_groups = mem::take(&mut config.rcfile.semver_groups);
-    let update_groups = mem::take(&mut config.rcfile.update_groups);
-    let mut version_groups = config
-      .rcfile
-      .get_version_groups(&sources) // @TODO: Return every error
-      .map_err(|err| vec![err])
-      .map_err(UnsupportedConfigErrors)
-      .map_err(RcfileError::UnsupportedConfig)
-      .map_err(ContextError::RcfileError)?;
-    let all_dependency_types = config.rcfile.all_dependency_types.clone();
-    if let Some(ref filters) = config.cli.filters {
-      filters
-        .validate_dependency_types(&all_dependency_types) // @TODO: Return every error
-        .map_err(|err| vec![err])
-        .map_err(UnsupportedConfigErrors)
-        .map_err(RcfileError::UnsupportedConfig)
-        .map_err(ContextError::RcfileError)?;
-    }
-
-    // Single uniform iteration. Each dep type's `source` field gates which
-    // source kinds it's invoked against. Catalog vs non-catalog branching
-    // reads `dependency_type.is_catalog_definition` at use sites. Descriptors
-    // are owned and consumed directly; package_name is looked up at each use
-    // site via `sources.all[idx].name()` (no String clone per descriptor).
-    let descriptors: Vec<InstanceDescriptor> = sources.iter_instances(&disk, &all_dependency_types).collect();
-
-    let mut instances: Vec<Instance> = Vec::with_capacity(descriptors.len());
-    for mut descriptor in descriptors {
-      let package_name = sources.all[descriptor.source_idx.0].name();
-      let dependency_group = dependency_groups.iter().find(|alias| alias.can_add(&descriptor, package_name));
-
-      if let Some(group) = dependency_group {
-        descriptor.internal_name = group.label.clone();
-      }
-
-      let matches = config.cli.filters.as_ref().is_none_or(|f| f.can_add(&descriptor, package_name));
-      if !matches {
-        continue;
-      }
-
-      let preferred_semver_range = semver_groups
-        .iter()
-        .find(|group| group.selector.can_add(&descriptor, package_name))
-        .and_then(|group| group.range.clone());
-
-      let preferred_update_policy = update_groups
-        .iter()
-        .find(|group| group.selector.can_add(&descriptor, package_name))
-        .map(|group| group.policy.clone());
-
-      let version_group = version_groups
-        .iter_mut()
-        .find(|group| group.selector().can_add(&descriptor, package_name));
-
-      let instance = Instance::new(descriptor, package_name, preferred_semver_range, preferred_update_policy);
-      let idx = InstanceIdx(instances.len());
-      instances.push(instance);
-
-      if let Some(group) = version_group {
-        group.add_instance(idx, &instances[idx.0]);
-      }
-    }
+    let names = GroupedNames::new(&read.names, &groups.dependency);
+    let memberships = find_memberships(&read, &names, &groups, config.cli.filters.as_ref(), &sources);
+    let GroupedNames {
+      labels, label_positions, ..
+    } = names;
+    let (instances, catalogs_by_dependency) = assemble_instances(read, memberships, &labels, &label_positions, &mut groups);
 
     Ok(Self {
+      catalog_strategy: CatalogStrategy::of(&disk),
+      catalogs_by_dependency,
       config,
       disk,
       instances,
+      registry_config: RegistryConfig::default(),
+      config_warnings: vec![],
       sources,
-      version_groups,
+      version_groups: groups.version,
     })
   }
 
-  /// Detected package manager (lives on Disk; accessor preserves call-site
-  /// ergonomics through the field migration).
+  /// Let go of the `Context` without freeing what it owns. For use when a
+  /// command has finished and the process is about to exit: freeing every
+  /// package.json, instance and group one allocation at a time takes
+  /// milliseconds on a big monorepo, and the operating system reclaims the
+  /// memory at exit regardless. Nothing a `Context` owns needs its
+  /// destructor to run: files are written before a command returns.
+  pub fn release(self) {
+    mem::forget(self);
+  }
+
+  /// `release` the `Context` and return the error for a command which found
+  /// issues.
+  pub fn issues_found(self) -> SynopkgError {
+    self.release();
+    SynopkgError::IssuesFound
+  }
+
+  /// The package manager the project uses, if that could be told.
   pub fn package_manager(&self) -> Option<PackageManager> {
     self.disk.package_manager
   }
 
-  /// All catalog-def instances for this internal dep name (one per catalog the
-  /// dep appears in across pnpm and Bun). Keys by `descriptor.internal_name`
-  /// so callers inside a `DependencyCore` visit can pass `dep.internal_name`
-  /// directly — this works under `dependency_groups` aliasing because the
-  /// def and its consumers share the same alias label.
-  pub fn catalog_defs_for<'a>(&'a self, internal_name: &'a str) -> impl Iterator<Item = &'a Instance> + 'a {
-    self
-      .instances
-      .iter()
-      .filter(move |i| i.is_catalog_instance() && i.descriptor.internal_name == internal_name)
+  /// The catalogs which define the dependency, including the definitions the
+  /// CLI filters exclude. Looked up by real name, which a dependency group's
+  /// alias does not replace.
+  pub fn catalogs_defining(&self, name: &str) -> &[CatalogName] {
+    self.catalogs_by_dependency.get(name).map_or(&[], Vec::as_slice)
   }
 
-  /// Distinct catalog names across the whole project (`"default"` + named).
-  pub fn distinct_catalog_names(&self) -> Vec<&str> {
-    let mut names: Vec<&str> = self.instances.iter().filter_map(|i| i.catalog_name()).collect();
+  /// Distinct catalog names across the whole project (default + named).
+  pub fn distinct_catalog_names(&self) -> Vec<&CatalogName> {
+    let mut names: Vec<&CatalogName> = self.catalogs_by_dependency.values().flatten().collect();
     names.sort_unstable();
     names.dedup();
     names
   }
-}
-
-/// Validate every dep-type-filter selector (`dependency_groups`,
-/// `semver_groups`, raw `version_groups`) against the post-discovery list of
-/// dependency types.
-fn validate_post_discovery(rcfile: &Rcfile) -> Result<(), UnsupportedConfigError> {
-  for selector in &rcfile.dependency_groups {
-    selector.validate_dependency_types(&rcfile.all_dependency_types)?;
-  }
-  for group in &rcfile.semver_groups {
-    group.selector.validate_dependency_types(&rcfile.all_dependency_types)?;
-  }
-  for group in &rcfile.update_groups {
-    group.selector.validate_dependency_types(&rcfile.all_dependency_types)?;
-  }
-  for group in &rcfile.version_groups {
-    validate_raw_dep_types(&group.dependency_types, &rcfile.all_dependency_types)?;
-  }
-  Ok(())
 }

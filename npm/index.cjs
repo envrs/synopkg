@@ -27,9 +27,6 @@ if (result.error) {
 process.exit(result.status ?? 1);
 
 function isMusl() {
-  // Guard against process.report being unavailable (e.g., some CI/container environments)
-  if (typeof process.report === 'undefined') return false;
-
   try {
     if (process.platform !== 'linux') return false;
     const { sharedObjects } = process.report.getReport();

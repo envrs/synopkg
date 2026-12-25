@@ -2,6 +2,7 @@
 *.log
 *.log.*
 .astro/
+.claude/
 .DS_Store
 .idea
 coverage/
@@ -10,4 +11,5 @@ flamegraph.svg
 lcp_trace.json
 node_modules/
 npm/packages/
+site/.link-checker
 target/
