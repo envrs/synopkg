@@ -1,0 +1,370 @@
+<!DOCTYPE HTML>
+<html lang="en" class="light sidebar-visible" dir="ltr">
+    <head>
+        <!-- Book generated using mdBook -->
+        <meta charset="UTF-8">
+        <title>Whats New - Synopkg Documentation</title>
+
+
+        <!-- Custom HTML head -->
+
+        <meta name="description" content="">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="theme-color" content="#ffffff">
+
+        <link rel="icon" href="../favicon-de23e50b.svg">
+        <link rel="shortcut icon" href="../favicon-8114d1fc.png">
+        <link rel="stylesheet" href="../css/variables-8adf115d.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
+        <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
+
+        <!-- Fonts -->
+        <link rel="stylesheet" href="../fonts/fonts-9644e21d.css">
+
+        <!-- Highlight.js Stylesheets -->
+        <link rel="stylesheet" id="mdbook-highlight-css" href="../highlight-493f70e1.css">
+        <link rel="stylesheet" id="mdbook-tomorrow-night-css" href="../tomorrow-night-4c0ae647.css">
+        <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
+
+        <!-- Custom theme stylesheets -->
+
+
+        <!-- Provide site root and default themes to javascript -->
+        <script>
+            const path_to_root = "../";
+            const default_light_theme = "light";
+            const default_dark_theme = "navy";
+            window.path_to_searchindex_js = "../searchindex-8b88d0e8.js";
+        </script>
+        <!-- Start loading toc.js asap -->
+        <script src="../toc-75abb180.js"></script>
+    </head>
+    <body>
+    <div id="mdbook-help-container">
+        <div id="mdbook-help-popup">
+            <h2 class="mdbook-help-title">Keyboard shortcuts</h2>
+            <div>
+                <p>Press <kbd>←</kbd> or <kbd>→</kbd> to navigate between chapters</p>
+                <p>Press <kbd>S</kbd> or <kbd>/</kbd> to search in the book</p>
+                <p>Press <kbd>?</kbd> to show this help</p>
+                <p>Press <kbd>Esc</kbd> to hide this help</p>
+            </div>
+        </div>
+    </div>
+    <div id="mdbook-body-container">
+        <!-- Work around some values being stored in localStorage wrapped in quotes -->
+        <script>
+            try {
+                let theme = localStorage.getItem('mdbook-theme');
+                let sidebar = localStorage.getItem('mdbook-sidebar');
+
+                if (theme.startsWith('"') && theme.endsWith('"')) {
+                    localStorage.setItem('mdbook-theme', theme.slice(1, theme.length - 1));
+                }
+
+                if (sidebar.startsWith('"') && sidebar.endsWith('"')) {
+                    localStorage.setItem('mdbook-sidebar', sidebar.slice(1, sidebar.length - 1));
+                }
+            } catch (e) { }
+        </script>
+
+        <!-- Set the theme before any content is loaded, prevents flash -->
+        <script>
+            const default_theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? default_dark_theme : default_light_theme;
+            let theme;
+            try { theme = localStorage.getItem('mdbook-theme'); } catch(e) { }
+            if (theme === null || theme === undefined) { theme = default_theme; }
+            const html = document.documentElement;
+            html.classList.remove('light')
+            html.classList.add(theme);
+            html.classList.add("js");
+        </script>
+
+        <input type="checkbox" id="mdbook-sidebar-toggle-anchor" class="hidden">
+
+        <!-- Hide / unhide sidebar before it is displayed -->
+        <script>
+            let sidebar = null;
+            const sidebar_toggle = document.getElementById("mdbook-sidebar-toggle-anchor");
+            if (document.body.clientWidth >= 1080) {
+                try { sidebar = localStorage.getItem('mdbook-sidebar'); } catch(e) { }
+                sidebar = sidebar || 'visible';
+            } else {
+                sidebar = 'hidden';
+                sidebar_toggle.checked = false;
+            }
+            if (sidebar === 'visible') {
+                sidebar_toggle.checked = true;
+            } else {
+                html.classList.remove('sidebar-visible');
+            }
+        </script>
+
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents">
+            <!-- populated by js -->
+            <mdbook-sidebar-scrollbox class="sidebar-scrollbox"></mdbook-sidebar-scrollbox>
+            <noscript>
+                <iframe class="sidebar-iframe-outer" src="../toc.html"></iframe>
+            </noscript>
+            <div id="mdbook-sidebar-resize-handle" class="sidebar-resize-handle">
+                <div class="sidebar-resize-indicator"></div>
+            </div>
+        </nav>
+
+        <div id="mdbook-page-wrapper" class="page-wrapper">
+
+            <div class="page">
+                <div id="mdbook-menu-bar-hover-placeholder"></div>
+                <div id="mdbook-menu-bar" class="menu-bar sticky">
+                    <div class="left-buttons">
+                        <label id="mdbook-sidebar-toggle" class="icon-button" for="mdbook-sidebar-toggle-anchor" title="Toggle Table of Contents" aria-label="Toggle Table of Contents" aria-controls="mdbook-sidebar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M0 96C0 78.3 14.3 64 32 64H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32H416c17.7 0 32 14.3 32 32s-14.3 32-32 32H32c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32H32c-17.7 0-32-14.3-32-32s14.3-32 32-32H416c17.7 0 32 14.3 32 32z"/></svg></span>
+                        </label>
+                        <button id="mdbook-theme-toggle" class="icon-button" type="button" title="Change theme" aria-label="Change theme" aria-haspopup="true" aria-expanded="false" aria-controls="mdbook-theme-list">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M371.3 367.1c27.3-3.9 51.9-19.4 67.2-42.9L600.2 74.1c12.6-19.5 9.4-45.3-7.6-61.2S549.7-4.4 531.1 9.6L294.4 187.2c-24 18-38.2 46.1-38.4 76.1L371.3 367.1zm-19.6 25.4l-116-104.4C175.9 290.3 128 339.6 128 400c0 3.9 .2 7.8 .6 11.6c1.8 17.5-10.2 36.4-27.8 36.4H96c-17.7 0-32 14.3-32 32s14.3 32 32 32H240c61.9 0 112-50.1 112-112c0-2.5-.1-5-.2-7.5z"/></svg></span>
+                        </button>
+                        <ul id="mdbook-theme-list" class="theme-popup" aria-label="Themes" role="menu">
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-default_theme">Auto</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-light">Light</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-rust">Rust</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-coal">Coal</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-navy">Navy</button></li>
+                            <li role="none"><button role="menuitem" class="theme" id="mdbook-theme-ayu">Ayu</button></li>
+                        </ul>
+                        <button id="mdbook-search-toggle" class="icon-button" type="button" title="Search (`/`)" aria-label="Toggle Searchbar" aria-expanded="false" aria-keyshortcuts="/ s" aria-controls="mdbook-searchbar">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376c-34.4 25.2-76.8 40-122.7 40C93.1 416 0 322.9 0 208S93.1 0 208 0S416 93.1 416 208zM208 352c79.5 0 144-64.5 144-144s-64.5-144-144-144S64 128.5 64 208s64.5 144 144 144z"/></svg></span>
+                        </button>
+                    </div>
+
+                    <h1 class="menu-title">Synopkg Documentation</h1>
+
+                    <div class="right-buttons">
+                        <a href="../print.html" title="Print this book" aria-label="Print this book">
+                            <span class=fa-svg id="print-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M128 0C92.7 0 64 28.7 64 64v96h64V64H354.7L384 93.3V160h64V93.3c0-17-6.7-33.3-18.7-45.3L400 18.7C388 6.7 371.7 0 354.7 0H128zM384 352v32 64H128V384 368 352H384zm64 32h32c17.7 0 32-14.3 32-32V256c0-35.3-28.7-64-64-64H64c-35.3 0-64 28.7-64 64v96c0 17.7 14.3 32 32 32H64v64c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V384zm-16-88c-13.3 0-24-10.7-24-24s10.7-24 24-24s24 10.7 24 24s-10.7 24-24 24z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/envrs/synopkg" title="Git repository" aria-label="Git repository">
+                            <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M165.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6zm-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3zm44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9zM244.8 8C106.1 8 0 113.3 0 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C428.2 457.8 496 362.9 496 252 496 113.3 383.5 8 244.8 8zM97.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1zm-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7zm32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1zm-11.4-14.7c-1.6 1-1.6 3.6 0 5.9 1.6 2.3 4.3 3.3 5.6 2.3 1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2z"/></svg></span>
+                        </a>
+                        <a href="https://github.com/envrs/synopkg/edit/main/docs/src/guide/whats-new.md" title="Suggest an edit" aria-label="Suggest an edit" rel="edit">
+                            <span class=fa-svg id="git-edit-button"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M421.7 220.3l-11.3 11.3-22.6 22.6-205 205c-6.6 6.6-14.8 11.5-23.8 14.1L30.8 511c-8.4 2.5-17.5 .2-23.7-6.1S-1.5 489.7 1 481.2L38.7 353.1c2.6-9 7.5-17.2 14.1-23.8l205-205 22.6-22.6 11.3-11.3 33.9 33.9 62.1 62.1 33.9 33.9zM96 353.9l-9.3 9.3c-.9 .9-1.6 2.1-2 3.4l-25.3 86 86-25.3c1.3-.4 2.5-1.1 3.4-2l9.3-9.3H112c-8.8 0-16-7.2-16-16V353.9zM453.3 19.3l39.4 39.4c25 25 25 65.5 0 90.5l-14.5 14.5-22.6 22.6-11.3 11.3-33.9-33.9-62.1-62.1L314.3 67.7l11.3-11.3 22.6-22.6 14.5-14.5c25-25 65.5-25 90.5 0z"/></svg></span>
+                        </a>
+
+                    </div>
+                </div>
+
+                <div id="mdbook-search-wrapper" class="hidden">
+                    <form id="mdbook-searchbar-outer" class="searchbar-outer">
+                        <div class="search-wrapper">
+                            <input type="search" id="mdbook-searchbar" name="searchbar" placeholder="Search this book ..." aria-controls="mdbook-searchresults-outer" aria-describedby="searchresults-header">
+                            <div class="spinner-wrapper">
+                                <span class=fa-svg id="fa-spin"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M304 48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zm0 416c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM48 304c26.5 0 48-21.5 48-48s-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48zm464-48c0-26.5-21.5-48-48-48s-48 21.5-48 48s21.5 48 48 48s48-21.5 48-48zM142.9 437c18.7-18.7 18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zm0-294.2c18.7-18.7 18.7-49.1 0-67.9S93.7 56.2 75 75s-18.7 49.1 0 67.9s49.1 18.7 67.9 0zM369.1 437c18.7 18.7 49.1 18.7 67.9 0s18.7-49.1 0-67.9s-49.1-18.7-67.9 0s-18.7 49.1 0 67.9z"/></svg></span>
+                            </div>
+                        </div>
+                    </form>
+                    <div id="mdbook-searchresults-outer" class="searchresults-outer hidden">
+                        <div id="mdbook-searchresults-header" class="searchresults-header"></div>
+                        <ul id="mdbook-searchresults">
+                        </ul>
+                    </div>
+                </div>
+
+                <!-- Apply ARIA attributes after the sidebar and the sidebar toggle button are added to the DOM -->
+                <script>
+                    document.getElementById('mdbook-sidebar-toggle').setAttribute('aria-expanded', sidebar === 'visible');
+                    document.getElementById('mdbook-sidebar').setAttribute('aria-hidden', sidebar !== 'visible');
+                    Array.from(document.querySelectorAll('#mdbook-sidebar a')).forEach(function(link) {
+                        link.setAttribute('tabIndex', sidebar === 'visible' ? 0 : -1);
+                    });
+                </script>
+
+                <div id="mdbook-content" class="content">
+                    <main>
+                        <h2 id="update-inherits-release-age-settings-from-your-package-manager-1600"><a class="header" href="#update-inherits-release-age-settings-from-your-package-manager-1600"><code>update</code> inherits release age settings from your package manager <code>16.0.0</code></a></h2>
+<p><a href="../config/minimum-release-age.html"><code>minimumReleaseAge</code></a> is now read from <code>.npmrc</code>, <code>pnpm-workspace.yaml</code>, <code>.yarnrc.yml</code> or <code>bunfig.toml</code> when the rcfile does not set it, and the new <a href="../config/minimum-release-age.html"><code>minimumReleaseAgeExclude</code></a> exempts packages from it, also inherited from your package manager. Before, only <code>pnpm-workspace.yaml</code> was read, and not the exclude list. An invalid value fails <code>update</code> with <code>Invalid &lt;key&gt; in &lt;source&gt;</code>.</p>
+<h2 id="override-keys-are-read-as-the-dependency-they-override-1600"><a class="header" href="#override-keys-are-read-as-the-dependency-they-override-1600">Override keys are read as the dependency they override <code>16.0.0</code></a></h2>
+<p>Synopkg reads the key of a pnpm override, an npm override or a Yarn resolution as the dependency it overrides, so <code>qar@1&gt;zoo</code>, <code>zoo@&lt;2</code>, <code>zoo:prod</code> and <code>qar/zoo</code> are all instances of <code>zoo</code>. An override which replaces <code>zoo</code> everywhere joins the version group of <code>zoo</code> and is compared and fixed like any other instance. An override which replaces <code>zoo</code> only for some of its dependents is a <a href="`scoped-override`">scoped override</a>, reported as <a href="STATUS_IS_SCOPED_OVERRIDE">IsScopedOverride</a>: valid, left out of version mismatch checks, and never deciding the version its siblings should use.</p>
+<p>A scoped override is only selected by a <a href="../config/dependency-groups.html#dependencies"><code>dependencies</code></a> pattern that matches its <a href="../reference/glossary.html">key</a>, such as <code>qar@1&gt;zoo</code> or <code>**&gt;zoo</code>. Otherwise synopkg reports it as IsScopedOverride and leaves it unchanged. Version, semver, update and dependency groups, and <code>--dependencies</code>, all follow this rule. Any other instance is matched by its name or its key.</p>
+<ul>
+<li><strong>pnpm:</strong> keys in <code>pnpmOverrides</code>, and in a custom type which reads <code>pnpm.overrides</code> from <code>package.json</code>, are read as <a href="REF_DEPENDENCY_TYPES#pnpm-override-keys">pnpm override keys</a>. A key with a parent or a range, such as <code>qar@1&gt;zoo</code>, <code>zoo@&lt;2</code> or <code>zoo@</code>, or with a <code>:prod</code>, <code>:optional</code> or <code>:peer</code> suffix, is scoped.</li>
+<li><strong>npm:</strong> <a href="REF_DEPENDENCY_TYPES#npm-override-keys"><code>overrides</code></a> are read at any depth. <code>"qar@1": { "zoo": "2.0.0" }</code> is the dependency <code>zoo</code> with the key <code>qar@1&gt;zoo</code>, and the <code>"."</code> value of <code>"foo": { ".": "1.0.0" }</code> is <code>foo</code>. Anything nested, and any key with a range such as <code>zoo@^1</code>, is scoped. <code>zoo@</code> and <code>zoo@*</code> apply to every <code>zoo</code>, so they are not. <code>fix</code> writes nested values in place, and a banned group removes only that entry and any parent object it leaves empty.</li>
+<li><strong>Yarn:</strong> in a Yarn project, <a href="REF_DEPENDENCY_TYPES#resolution-keys"><code>resolutions</code></a> are read the same way. <code>zoo</code> and <code>@s/zoo</code> are not scoped, nor is <code>**/zoo</code> in Yarn 1. A key with one parent or a range, such as <code>qar/zoo</code>, <code>qar@1/zoo</code> or <code>zoo@^1</code>, is scoped, and in Yarn 1 so is a deeper path such as <code>qar/**/zoo</code>. Yarn 2+ ignores a key which starts with <code>**/</code> or <code>*/</code>, or has more than one parent, so in a Yarn 2+ project synopkg keeps it as written. A project is Yarn 2+ when it has a <code>.yarnrc.yml</code>, <code>packageManager</code> names <code>yarn@2</code> or later, or <code>yarn.lock</code> starts with <code>__metadata:</code>. In any other project, keys in <code>resolutions</code> are kept as written, because npm and pnpm 11 don’t read them.</li>
+</ul>
+<p>In pnpm overrides, a value of <code>"-"</code> (<a href="STATUS_IS_OVERRIDE_REMOVAL">IsOverrideRemoval</a>) or <code>$zoo</code> (<a href="STATUS_IS_OVERRIDE_REFERENCE">IsOverrideReference</a>) is valid and left out of version mismatch checks, and <a href="../command/fix.html"><code>fix</code></a> does not overwrite it. <code>$zoo</code> is recognised in npm <code>overrides</code> too.</p>
+<p>The key is shown in <code>lint</code> and <code>list</code> output when it differs from the name, and in a new <code>key</code> field in <a href="../command/json.html"><code>json</code></a> output. Writing a <code>pnpm-workspace.yaml</code> entry whose key contains <code>:</code>, such as <code>zoo:prod</code>, no longer fails or rewrites the key, and the spacing and trailing comment of an edited value are kept.</p>
+<h3 id="behaviour-changes-from-1550"><a class="header" href="#behaviour-changes-from-1550">Behaviour changes from 15.5.0</a></h3>
+<ul>
+<li>An override key is no longer its own dependency. The pnpm override <code>qar@1&gt;zoo</code>, the npm override <code>zoo@^1</code> and the Yarn resolution <code>qar/zoo</code> were dependencies with those names; they are now scoped overrides of <code>zoo</code>. Nested npm overrides were ignored; they are now read.</li>
+<li>The Yarn 1 resolution <code>**/zoo</code>, and the npm overrides <code>zoo@</code> and <code>zoo@*</code>, now join the version group of <code>zoo</code>, so a mismatch with <code>zoo</code> is reported and fixed.</li>
+<li>In <a href="../command/json.html"><code>json</code></a> output, <code>dependency</code> and <code>dependencyGroup</code> hold the dependency name, <code>zoo</code>, and the key is in <code>key</code>. Before, <code>dependency</code> was <code>qar@1&gt;zoo</code>.</li>
+<li>Three statuses are new, all valid: <a href="STATUS_IS_SCOPED_OVERRIDE">IsScopedOverride</a>, <a href="STATUS_IS_OVERRIDE_REMOVAL">IsOverrideRemoval</a> and <a href="STATUS_IS_OVERRIDE_REFERENCE">IsOverrideReference</a>. <code>"-"</code> and <code>$zoo</code> were compared as versions, so <code>fix</code> could overwrite them.</li>
+<li>A group with no <code>dependencies</code> no longer selects a scoped override, so a catch-all semver group no longer applies its range to one, and plain <a href="../command/update.html#scoped-overrides"><code>update</code></a> no longer offers it updates. Use a pattern that matches its key, such as <code>**&gt;zoo</code>.</li>
+<li><code>packageManager</code> decides which package manager a project uses before its lock files do, as described in the next section.</li>
+<li>A <code>dependencies</code> or <code>packages</code> pattern which starts with <code>**/</code>, such as <code>**/zoo</code>, no longer matches <code>kazoo</code>.</li>
+</ul>
+<h2 id="packages-are-found-where-your-package-manager-finds-them-1600"><a class="header" href="#packages-are-found-where-your-package-manager-finds-them-1600">Packages are found where your package manager finds them <code>16.0.0</code></a></h2>
+<p>Synopkg finds a project’s packages in the file its package manager reads: <code>packages</code> in <code>pnpm-workspace.yaml</code> for pnpm, and <code>workspaces</code> in <code>package.json</code> for npm, Yarn and Bun. Before, <code>workspaces</code> was read first, so a pnpm project which still had a <code>workspaces</code> field, which pnpm ignores, was read from the wrong list. See <a href="../config/source.html"><code>source</code></a>.</p>
+<p>Synopkg also reads <code>packageManager</code> in the root <code>package.json</code>, such as <code>"pnpm@9.1.0"</code>, before looking for lock files. A project whose <code>packageManager</code> names a different tool from its lock file now follows <code>packageManager</code> when finding packages, for <a href="VERSION_GROUP_CATALOG">catalogs</a> and for the registries <a href="../command/update.html#registries"><code>update</code></a> asks.</p>
+<h2 id="-patterns-match-whole-names-1600"><a class="header" href="#-patterns-match-whole-names-1600"><code>**/</code> patterns match whole names <code>16.0.0</code></a></h2>
+<p>A <code>dependencies</code> or <code>packages</code> pattern in any group, or in <code>--dependencies</code> and <code>--packages</code>, which starts with <code>**/</code>, such as <code>**/zoo</code>, now matches <code>zoo</code>, <code>@scope/zoo</code> and <code>qar/zoo</code> but no longer <code>kazoo</code>. Before, it matched any name ending in <code>zoo</code>.</p>
+<h2 id="catalog-is-checked-in-highest-semver-and-lowest-semver-groups"><a class="header" href="#catalog-is-checked-in-highest-semver-and-lowest-semver-groups"><code>catalog:</code> is checked in Highest Semver and Lowest Semver groups</a></h2>
+<p>When any instance of a dependency uses <code>catalog:</code> and no locally developed package decides first, a <a href="VERSION_GROUP_HIGHEST_SEMVER">Highest Semver</a> or <a href="VERSION_GROUP_LOWEST_SEMVER">Lowest Semver</a> group now checks that every <code>catalog:</code> instance references the same catalog and that the catalog defines the dependency. pnpm and Bun treat <code>catalog:</code> and <code>catalog:default</code> as the same catalog; Yarn treats them as different ones.</p>
+<ul>
+<li>A <code>catalog:</code> reference to a definition which does not exist is now reported as <a href="STATUS_DEPENDS_ON_MISSING_CATALOG_DEFINITION">DependsOnMissingCatalogDefinition</a>. Before, it passed silently in these groups.</li>
+<li>The other instances are then <a href="STATUS_MISSING_FROM_CATALOG">MissingFromCatalog</a>, and <a href="../command/fix.html"><code>fix</code></a> adds the dependency to the catalog with the highest version, or the lowest in a Lowest Semver group, then rewrites them. When the versions cannot be merged, or the package manager cannot create catalogs, they are <a href="STATUS_MISSING_FROM_CATALOG_AND_NON_SEMVER_MISMATCH">MissingFromCatalogAndNonSemverMismatch</a> or <a href="STATUS_CANNOT_INFER_CATALOG_FILE">CannotInferCatalogFile</a>.</li>
+<li>When the <code>catalog:</code> instances reference different catalogs, the others are <a href="STATUS_DIFFERS_TO_CATALOG_AND_CATALOGS_DISAGREE">DiffersToCatalogAndCatalogsDisagree</a>, which <code>fix</code> does not change.</li>
+<li><a href="REF_SEVERITY"><code>severity</code></a> accepts <code>MissingFromCatalog</code> on these groups.</li>
+</ul>
+<p>Whether a catalog defines a dependency is judged against every catalog in the project, even when <code>--dependency-types</code> or other filters leave the definitions out of the run. This applies to Catalog groups too.</p>
+<h2 id="yarn-catalogs"><a class="header" href="#yarn-catalogs">Yarn catalogs</a></h2>
+<p>Synopkg reads <a href="REF_DEPENDENCY_TYPES#catalog-names">Yarn catalogs</a> (Yarn 4.10+) from the root <code>.yarnrc.yml</code>, as it does pnpm and Bun catalogs. Use <code>yarnCatalog</code> and <code>yarnCatalog:&lt;name&gt;</code> in <code>--dependency-types</code> and in group <code>dependencyTypes</code>. <a href="../command/fix.html"><code>fix</code></a> and <a href="../command/update.html"><code>update</code></a> edit the file and leave the rest of it byte-for-byte; <code>fix</code> adds a missing dependency only when the project is known to use Yarn 4.10.0 or later, otherwise it reports <a href="STATUS_CANNOT_INFER_CATALOG_FILE">CannotInferCatalogFile</a>. A <code>.yarnrc.yml</code> which cannot be parsed stops every command with an error naming the file, line and column.</p>
+<p>In Yarn, <code>catalog:default</code> means <code>catalogs.default</code>, not the top-level <code>catalog</code>. In pnpm and Bun, <code>catalogs.default</code> is the default catalog, the same as <code>catalog</code>, and <code>fix</code> adds missing entries to whichever of the two exists. A file which defines both stops every command with an error, as pnpm rejects it.</p>
+<p>Catalog fixes now pick the version to add more carefully:</p>
+<ul>
+<li>Instances already using <code>catalog:</code> are no longer counted when choosing the version to add to a catalog. Before, in a Catalog group they stopped the others being added, and those were reported as <a href="STATUS_MISSING_FROM_CATALOG_AND_NON_SEMVER_MISMATCH">MissingFromCatalogAndNonSemverMismatch</a>. Now they are <a href="STATUS_MISSING_FROM_CATALOG">MissingFromCatalog</a> and <code>fix</code> adds the definition.</li>
+<li>The version is chosen per package. With a <a href="../config/dependency-groups.html"><code>dependencyGroups</code></a> alias over <code>react</code> and <code>react-dom</code>, each gets its own version. The alias still decides which catalog they use.</li>
+</ul>
+<p>A Bun project with no root package.json now reports <a href="STATUS_CANNOT_INFER_CATALOG_FILE">CannotInferCatalogFile</a>. Catalog files are written before package.json files, so a catalog file which cannot be written leaves every package.json untouched. An empty <code>catalog:</code> key is filled in; any other non-mapping value is left alone and reported.</p>
+<h2 id="value-groups-keep-any-packagejson-value-the-same-1550"><a class="header" href="#value-groups-keep-any-packagejson-value-the-same-1550">Value groups keep any package.json value the same <code>15.5.0</code></a></h2>
+<p><a href="../value-groups.html"><code>valueGroups</code></a> give the packages they match values which are not versions, such as <code>author</code>, <code>license</code>, <code>repository</code> or <code>scripts</code>. <a href="../command/format.html"><code>format --check</code></a> reports a package which does not have them, as <code>PropertyDiffersFromValueGroup</code>, <code>PropertyIsBannedByValueGroup</code> or <code>PropertyIsNotInValueGroup</code>, with the value each property has and should have, and <a href="../command/format.html"><code>format</code></a> writes them. A value group’s own <a href="../value-groups.html#severity"><code>severity</code></a> decides whether <code>PropertyIsNotInValueGroup</code> fails <code>format --check</code>. Every group which matches a package is applied in order, so broad defaults can be followed by more specific groups.</p>
+<h2 id="a-config-file-which-cannot-be-loaded-is-an-error-1550"><a class="header" href="#a-config-file-which-cannot-be-loaded-is-an-error-1550">A config file which cannot be loaded is an error <code>15.5.0</code></a></h2>
+<p>A <a href="../config/synopkgrc.html">config file</a> which is found but cannot be read, parsed or imported, or which fails validation, now exits 1 with a message such as <code>Could not load config from .synopkgrc.json:</code>. Before, synopkg ignored it and used the defaults.</p>
+<h2 id="formatbugs-keeps-properties-other-than-url-1550"><a class="header" href="#formatbugs-keeps-properties-other-than-url-1550"><code>formatBugs</code> keeps properties other than <code>url</code> <code>15.5.0</code></a></h2>
+<p><a href="../config/format-bugs.html"><code>formatBugs</code></a> now only shortens a <code>bugs</code> object whose sole property is <code>url</code>. Before, it replaced any <code>bugs</code> object which had a <code>url</code> with the URL alone, losing properties such as <code>email</code>.</p>
+<h2 id="update-uses-the-registries-your-package-manager-is-configured-to-use-1540"><a class="header" href="#update-uses-the-registries-your-package-manager-is-configured-to-use-1540"><code>update</code> uses the registries your package manager is configured to use <code>15.4.0</code></a></h2>
+<p><a href="../command/update.html#registries"><code>update</code></a> looks each package up on the registry your npm, Yarn, Bun or pnpm config names for it, and sends the credentials that config holds for it. It reads the same files and environment variables as your package manager: <code>.npmrc</code>, <code>.yarnrc.yml</code>, <code>bunfig.toml</code>, and for pnpm also <code>auth.ini</code>, <code>config.yaml</code> and <code>pnpm-workspace.yaml</code>. Before, every package came from <code>registry.npmjs.org</code>, or <code>npm.jsr.io</code> for <code>@jsr</code>, with no credentials.</p>
+<p>A project <code>.npmrc</code> or <code>bunfig.toml</code>, and under Yarn Berry every <code>.yarnrc.yml</code> except <code>~/.yarnrc.yml</code>, is not trusted with your environment: <code>${VAR}</code> and a whole-value <code>$NAME</code> are not expanded in it, and a credential holding one is not sent, with a warning. A token from your environment cannot be sent to a host a project file names. Yarn Berry itself would send it, so a committed <code>npmAuthToken: "${NPM_TOKEN}"</code> in the project <code>.yarnrc.yml</code>, or CI which sets only <code>YARN_NPM_AUTH_TOKEN</code> against a committed <code>npmRegistryServer</code>, gets a <code>401</code> from <code>update</code>. Put the token under <code>npmRegistries</code> in <code>~/.yarnrc.yml</code>, or set <code>YARN_NPM_REGISTRY_SERVER</code> next to <code>YARN_NPM_AUTH_TOKEN</code>. See <a href="../command/update.html#project-files">Project files</a>.</p>
+<p>A package whose registry cannot be resolved, such as a <code>registry</code> which is not a URL or holds an unset <code>${VAR}</code>, now fails instead of being looked up on the public registry. When a registry sends no publish times, <code>update</code> warns that <a href="../config/minimum-release-age.html#registries-that-send-no-publish-times"><code>minimumReleaseAge</code></a> is not enforced for its packages. A registry which answers <code>401</code> or <code>403</code> makes <code>update</code> exit 1, as described below.</p>
+<h2 id="update-lists-failed-registry-requests-1540"><a class="header" href="#update-lists-failed-registry-requests-1540"><code>update</code> lists failed registry requests <code>15.4.0</code></a></h2>
+<p><a href="../command/update.html#failed-requests"><code>update</code></a> lists each package it could not look up after the update table, with the status and host, such as <code>@a/ui: 401 from registry.example.com (auth from /repo/.npmrc)</code>. It exits 1, after applying the other updates, when a registry answers <code>401</code> or <code>403</code>, or when credentials were not sent because they would go over <code>http</code> to a registry which is not <code>localhost</code> or are not a valid header value. With <code>--check</code> that exit applies even when nothing is outdated, and <code>--check</code> also exits 1 when every lookup failed, so a registry which is down cannot pass a CI gate. Before, it printed <code>Failed to fetch &lt;name&gt;</code> with a warning that custom registries are not supported, and did not change the exit code.</p>
+<h2 id="formatrepository-shortens-bare-githubcom-urls-1534"><a class="header" href="#formatrepository-shortens-bare-githubcom-urls-1534"><code>formatRepository</code> shortens bare <code>github.com/</code> URLs <code>15.3.4</code></a></h2>
+<p><a href="../config/format-repository.html"><code>formatRepository</code></a> now shortens a <code>repository.url</code> which starts with <code>github.com/</code>, such as <code>github.com/foo/bar</code>, to <code>foo/bar</code>, as it already did for <code>https://github.com/foo/bar</code>.</p>
+<h2 id="invalid-custom-types-are-an-error-1534"><a class="header" href="#invalid-custom-types-are-an-error-1534">Invalid custom types are an error <code>15.3.4</code></a></h2>
+<p>A <a href="../config/custom-types.html"><code>customTypes</code></a> entry with an unrecognised <code>strategy</code>, or with <code>strategy: "name~version"</code> and no <code>namePath</code>, now exits 1 with a message naming the entry, such as <code>customTypes.x.namePath is required when strategy is 'name~version'.</code>, instead of crashing.</p>
+<h2 id="complex-ranges-with-prerelease-versions-1534"><a class="header" href="#complex-ranges-with-prerelease-versions-1534">Complex ranges with prerelease versions <code>15.3.4</code></a></h2>
+<p>Specifiers such as <code>&gt;=1.0.0-rc.1 &lt;2.0.0</code> are parsed as <a href="REF_SPECIFIER_TYPES"><code>range-complex</code></a> instead of being marked <code>unsupported</code>.</p>
+<h2 id="update-skips-local-packages-and-fully-ignored-dependencies-1534"><a class="header" href="#update-skips-local-packages-and-fully-ignored-dependencies-1534"><code>update</code> skips local packages and fully ignored dependencies <code>15.3.4</code></a></h2>
+<p><a href="../command/update.html"><code>update</code></a> no longer sends a dependency named like a package in your monorepo to the npm registry, nor one which an <a href="../update-groups/ignored.html">ignored</a> update group matches in every instance. Before, a public package with the same name could have its version written into a <a href="VERSION_GROUP_RANGE_ONLY"><code>semverRangeOnly</code></a> group or a pnpm or bun catalog definition. See <a href="../command/update.html"><code>update</code></a> for the full rules.</p>
+<h2 id="registry-cache-moves-to-a-per-user-directory-1534"><a class="header" href="#registry-cache-moves-to-a-per-user-directory-1534">Registry cache moves to a per-user directory <code>15.3.4</code></a></h2>
+<p>Responses are cached in <code>$XDG_CACHE_HOME/synopkg/cache.json</code>, else <code>&lt;home&gt;/.cache/synopkg/cache.json</code> where home is <code>$HOME</code>, else <code>$USERPROFILE</code>. With neither, nothing is cached on disk. Only <a href="../command/update.html"><code>update</code></a> reads or writes the cache, and it writes the file only when it fetched a response.</p>
+<h2 id="failed-writes-are-listed-and-exit-1-1534"><a class="header" href="#failed-writes-are-listed-and-exit-1-1534">Failed writes are listed and exit 1 <code>15.3.4</code></a></h2>
+<p>When <a href="../command/fix.html"><code>fix</code></a>, <a href="../command/format.html"><code>format</code></a> or <a href="../command/update.html"><code>update</code></a> cannot write a file, synopkg still writes the others, lists every file it failed to write with its path, such as <code>Failed to write /repo/packages/a/package.json: Permission denied (os error 13)</code>, and exits 1. Before, the first failure stopped the run and the files after it were not written.</p>
+<h2 id="fix-removes-banned-pnpm-overrides-1534"><a class="header" href="#fix-removes-banned-pnpm-overrides-1534"><code>fix</code> removes banned pnpm overrides <code>15.3.4</code></a></h2>
+<p><a href="../command/fix.html"><code>fix</code></a> now deletes a dependency matched by a <a href="VERSION_GROUP_BANNED">Banned</a> version group from <code>overrides</code> in <code>pnpm-workspace.yaml</code>, as it already did for package.json files and catalogs. Before, the <code>IsBanned</code> status was reported as fixed but the override stayed in the file.</p>
+<h2 id="line-endings-are-preserved-1534"><a class="header" href="#line-endings-are-preserved-1534">Line endings are preserved <code>15.3.4</code></a></h2>
+<p>Files synopkg rewrites keep their line endings on every line. A CRLF package.json or <code>pnpm-workspace.yaml</code> used to come out with a mix of LF and CRLF. A file which mixes them is rewritten with the most common ending, and LF wins a tie.</p>
+<h2 id="range-only-version-group-1530"><a class="header" href="#range-only-version-group-1530">Range Only version group <code>15.3.0</code></a></h2>
+<p><a href="VERSION_GROUP_RANGE_ONLY"><code>semverRangeOnly</code></a> enforces a consistent semver range prefix (<code>^</code>, <code>~</code>, exact) across instances without syncing the version numbers themselves.</p>
+<h2 id="update-summary-lists-only-accepted-updates-1530"><a class="header" href="#update-summary-lists-only-accepted-updates-1530">Update summary lists only accepted updates <code>15.3.0</code></a></h2>
+<p>The summary printed after choosing updates to apply using <a href="../command/update.html"><code>synopkg update --interactive</code></a> now lists only the updates you actually applied, rather than every candidate found.</p>
+<h2 id="optionally-override-autofix-per-status-code-1520"><a class="header" href="#optionally-override-autofix-per-status-code-1520">Optionally override autofix per status code <code>15.2.0</code></a></h2>
+<p>The <a href="REF_SEVERITY"><code>severity</code></a> map on a version group lets you disable autofixing on a per-<a href="../reference.html">status code</a> basis, and instead error or warn.</p>
+<pre><code class="language-jsonc title=&quot;.synopkgrc.json&quot;">{
+  "versionGroups": [
+    {
+      "dependencies": ["lodash"],
+      "isBanned": true,
+      "severity": {
+        "IsBanned": "warn",
+      },
+    },
+  ],
+}
+</code></pre>
+<h2 id="extend-source-patterns-instead-of-replacing-1520"><a class="header" href="#extend-source-patterns-instead-of-replacing-1520">Extend source patterns instead of replacing <code>15.2.0</code></a></h2>
+<p>A new <a href="config/source.html"><code>sourceMode</code></a> option (and <code>--source-mode</code> flag) can override the default of <code>"replace"</code> to use <code>"extend"</code> to append your package.json glob patterns to those discovered from <code>workspaces</code> / <code>pnpm-workspace.yaml</code> / <code>lerna.json</code>.</p>
+<h2 id="non-packagejson-files-as-sources-1520"><a class="header" href="#non-packagejson-files-as-sources-1520">Non-<code>package.json</code> files as sources <code>15.2.0</code></a></h2>
+<p>A fairly niche feature request, but the <a href="../config/source.html"><code>source</code></a> option now accepts other <code>.json</code> filenames than <code>package.json</code> when explicitly listed. Some bugs with Glob and gitignore matching were also fixed in this release.</p>
+<h2 id="update-groups-1511"><a class="header" href="#update-groups-1511">Update Groups <code>15.1.1</code></a></h2>
+<p><a href="../update-groups.html"><code>updateGroups</code></a> control how and whether various parts of your monorepo should be updated from the npm registry. See <a href="../update-groups/targeted.html">Targeted</a> and <a href="../update-groups/ignored.html">Ignored</a>.</p>
+<pre><code class="language-jsonc title=&quot;.synopkgrc.json&quot;">{
+  "updateGroups": [
+    {
+      "dependencies": ["storybook", "@storybook/**"],
+      "target": "patch",
+    },
+    {
+      "dependencyTypes": ["dev"],
+      "target": "minor",
+    },
+    {
+      "dependencyTypes": ["peer"],
+      "isIgnored": true,
+    },
+  ],
+}
+</code></pre>
+<p>When both the CLI’s <code>--target</code> and a group’s <code>target</code> apply, the <strong>stricter</strong> of the two wins.</p>
+<h2 id="interactive-update-picker-1511"><a class="header" href="#interactive-update-picker-1511">Interactive update picker <code>15.1.1</code></a></h2>
+<p><code>synopkg update --interactive</code> opens a keyboard-driven picker so you choose which updates to apply. Use <code>space</code> to toggle, <code>a</code> to toggle all, <code>enter</code> to confirm.</p>
+<h2 id="registry-response-caching-1511"><a class="header" href="#registry-response-caching-1511">Registry response caching <code>15.1.1</code></a></h2>
+<p>Registry responses are cached on disk for 30 minutes by default to avoid repeat network calls. Pass <code>--no-cache</code> to bypass for the current run.</p>
+<h2 id="pnpm-and-bun-catalogs-1500"><a class="header" href="#pnpm-and-bun-catalogs-1500">pnpm and Bun catalogs <code>15.0.0</code></a></h2>
+<p>Full support for the <code>catalog:</code> protocol. Define a dependency’s version once and have every package consume it via <code>catalog:</code> or <code>catalog:{name}</code>.</p>
+<ul>
+<li>New <a href="VERSION_GROUP_CATALOG">Catalog</a> version group enforces that matched dependencies live in a catalog and are consumed via the protocol.</li>
+<li>Synopkg writes catalog entries to <code>pnpm-workspace.yaml</code> (pnpm) or the root <code>package.json</code> (Bun), creating the implicit <code>default</code> catalog at fix time when one does not yet exist.</li>
+<li>Filter updates by catalog: <code>synopkg update --dependency-types pnpmCatalog</code>, or by named catalog: <code>pnpmCatalog:react18</code>.</li>
+</ul>
+<h2 id="minimumreleaseage-1500"><a class="header" href="#minimumreleaseage-1500">minimumReleaseAge <code>15.0.0</code></a></h2>
+<p><a href="../config/minimum-release-age.html"><code>minimumReleaseAge</code></a> excludes versions published more recently than the configured window, reducing supply-chain attack risk. Defaults to <code>1440</code> minutes (one day). Inherits from <code>pnpm-workspace.yaml</code> when unset; set <code>0</code> to disable.</p>
+<h2 id="pnpmoverrides-reads-from-pnpm-workspaceyaml-1500"><a class="header" href="#pnpmoverrides-reads-from-pnpm-workspaceyaml-1500">pnpmOverrides reads from pnpm-workspace.yaml <code>15.0.0</code></a></h2>
+<p><strong>Breaking change.</strong> The default <code>pnpmOverrides</code> dependency type now reads <code>overrides</code> from <code>pnpm-workspace.yaml</code> instead of <code>pnpm.overrides</code> in <code>package.json</code>. See the <a href="GUIDE_MIGRATE_V15">v15 migration guide</a> for how to restore the legacy behaviour with <code>pnpmOverridesLegacy</code>.</p>
+
+                    </main>
+
+                    <nav class="nav-wrapper" aria-label="Page navigation">
+                        <!-- Mobile navigation buttons -->
+                            <a rel="prev" href="../guide/peer-dependencies.html" class="mobile-nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                            </a>
+
+                            <a rel="next prefetch" href="../command.html" class="mobile-nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                                <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                            </a>
+
+                        <div style="clear: both"></div>
+                    </nav>
+                </div>
+            </div>
+
+            <nav class="nav-wide-wrapper" aria-label="Page navigation">
+                    <a rel="prev" href="../guide/peer-dependencies.html" class="nav-chapters previous" title="Previous chapter" aria-label="Previous chapter" aria-keyshortcuts="Left">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M41.4 233.4c-12.5 12.5-12.5 32.8 0 45.3l160 160c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L109.3 256 246.6 118.6c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0l-160 160z"/></svg></span>
+                    </a>
+
+                    <a rel="next prefetch" href="../command.html" class="nav-chapters next" title="Next chapter" aria-label="Next chapter" aria-keyshortcuts="Right">
+                        <span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M278.6 233.4c12.5 12.5 12.5 32.8 0 45.3l-160 160c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3L210.7 256 73.4 118.6c-12.5-12.5-12.5-32.8 0-45.3s32.8-12.5 45.3 0l160 160z"/></svg></span>
+                    </a>
+            </nav>
+
+        </div>
+
+        <template id=fa-eye><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM432 256c0 79.5-64.5 144-144 144s-144-64.5-144-144s64.5-144 144-144s144 64.5 144 144zM288 192c0 35.3-28.7 64-64 64c-11.5 0-22.3-3-31.6-8.4c-.2 2.8-.4 5.5-.4 8.4c0 53 43 96 96 96s96-43 96-96s-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6z"/></svg></span></template>
+        <template id=fa-eye-slash><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zM223.1 149.5C248.6 126.2 282.7 112 320 112c79.5 0 144 64.5 144 144c0 24.9-6.3 48.3-17.4 68.7L408 294.5c5.2-11.8 8-24.8 8-38.5c0-53-43-96-96-96c-2.8 0-5.6 .1-8.4 .4c5.3 9.3 8.4 20.1 8.4 31.6c0 10.2-2.4 19.8-6.6 28.3l-90.3-70.8zm223.1 298L373 389.9c-16.4 6.5-34.3 10.1-53 10.1c-79.5 0-144-64.5-144-144c0-6.9 .5-13.6 1.4-20.2L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5z"/></svg></span></template>
+        <template id=fa-copy><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M502.6 70.63l-61.25-61.25C435.4 3.371 427.2 0 418.7 0H255.1c-35.35 0-64 28.66-64 64l.0195 256C192 355.4 220.7 384 256 384h192c35.2 0 64-28.8 64-64V93.25C512 84.77 508.6 76.63 502.6 70.63zM464 320c0 8.836-7.164 16-16 16H255.1c-8.838 0-16-7.164-16-16L239.1 64.13c0-8.836 7.164-16 16-16h128L384 96c0 17.67 14.33 32 32 32h47.1V320zM272 448c0 8.836-7.164 16-16 16H63.1c-8.838 0-16-7.164-16-16L47.98 192.1c0-8.836 7.164-16 16-16H160V128H63.99c-35.35 0-64 28.65-64 64l.0098 256C.002 483.3 28.66 512 64 512h192c35.2 0 64-28.8 64-64v-32h-47.1L272 448z"/></svg></span></template>
+        <template id=fa-play><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M73 39c-14.8-9.1-33.4-9.4-48.5-.9S0 62.6 0 80V432c0 17.4 9.4 33.4 24.5 41.9s33.7 8.1 48.5-.9L361 297c14.3-8.7 23-24.2 23-41s-8.7-32.2-23-41L73 39z"/></svg></span></template>
+        <template id=fa-clock-rotate-left><span class=fa-svg><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 6.2.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2022 Fonticons, Inc. --><path d="M75 75L41 41C25.9 25.9 0 36.6 0 57.9V168c0 13.3 10.7 24 24 24H134.1c21.4 0 32.1-25.9 17-41l-30.8-30.8C155 85.5 203 64 256 64c106 0 192 86 192 192s-86 192-192 192c-40.8 0-78.6-12.7-109.7-34.4c-14.5-10.1-34.4-6.6-44.6 7.9s-6.6 34.4 7.9 44.6C151.2 495 201.7 512 256 512c141.4 0 256-114.6 256-256S397.4 0 256 0C185.3 0 121.3 28.7 75 75zm181 53c-13.3 0-24 10.7-24 24V256c0 6.4 2.5 12.5 7 17l72 72c9.4 9.4 24.6 9.4 33.9 0s9.4-24.6 0-33.9l-65-65V152c0-13.3-10.7-24-24-24z"/></svg></span></template>
+
+
+
+        <script>
+            window.playground_copyable = true;
+        </script>
+
+
+        <script src="../elasticlunr-ef4e11c1.min.js"></script>
+        <script src="../mark-09e88c2c.min.js"></script>
+        <script src="../searcher-09f2665d.js"></script>
+
+        <script src="../clipboard-1626706a.min.js"></script>
+        <script src="../highlight-abc7f01d.js"></script>
+        <script src="../book-609e4cb8.js"></script>
+
+        <!-- Custom JS scripts -->
+
+
+
+    </div>
+    </body>
+</html>

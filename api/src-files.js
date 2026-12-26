@@ -1,0 +1,2 @@
+createSrcSidebar('[["synopkg",["",[["specifier",[],["alias.rs","catalog.rs","complex_semver.rs","exact.rs","file.rs","git.rs","latest.rs","link.rs","major.rs","minor.rs","parser.rs","range.rs","range_major.rs","range_minor.rs","semver_range.rs","tag.rs","update_target.rs","url.rs","workspace_protocol.rs","workspace_specifier.rs"]]],["lib.rs","specifier.rs"]]]]');
+//{"start":19,"fragment_lengths":[342]}

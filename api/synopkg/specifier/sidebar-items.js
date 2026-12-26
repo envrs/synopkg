@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["HUGE"],"enum":["Specifier"],"fn":["strip_semver_range"],"mod":["alias","catalog","complex_semver","exact","file","git","latest","link","major","minor","parser","range","range_major","range_minor","semver_range","tag","update_target","url","workspace_protocol","workspace_specifier"]};
