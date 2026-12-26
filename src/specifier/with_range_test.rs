@@ -175,3 +175,66 @@ fn to_any() {
     assert_eq!(actual, expected, "Failed for: {full_value}");
   }
 }
+
+#[test]
+fn on_minor_variant() {
+  let starts: Vec<&str> = vec!["", "npm:foo@", "workspace:"];
+  let values: Vec<&str> = vec!["^1.2", "~1.2", ">=1.2", ">1.2", "<=1.2", "<1.2", "1.2"];
+  let changes: Vec<(SemverRange, &str)> = vec![
+    (SemverRange::Minor, "^1.2"),
+    (SemverRange::Patch, "~1.2"),
+    (SemverRange::Gte, ">=1.2"),
+    (SemverRange::Gt, ">1.2"),
+    (SemverRange::Lte, "<=1.2"),
+    (SemverRange::Lt, "<1.2"),
+    (SemverRange::Exact, "1.2"),
+  ];
+  for value in values {
+    for start in &starts {
+      for (range, expected) in &changes {
+        let full_value = format!("{start}{value}");
+        let full_expected = format!("{start}{expected}");
+        assert_eq!(Specifier::new(&full_value).with_range(range), Some(Specifier::new(&full_expected)));
+      }
+    }
+  }
+}
+
+#[test]
+fn on_range_minor_variant() {
+  let starts: Vec<&str> = vec!["", "npm:foo@", "workspace:"];
+  let values: Vec<&str> = vec!["^1.2", "~1.2", ">=1.2", ">1.2", "<=1.2", "<1.2"];
+  let changes: Vec<(SemverRange, &str)> = vec![
+    (SemverRange::Minor, "^1.2"),
+    (SemverRange::Patch, "~1.2"),
+    (SemverRange::Gte, ">=1.2"),
+    (SemverRange::Gt, ">1.2"),
+    (SemverRange::Lte, "<=1.2"),
+    (SemverRange::Lt, "<1.2"),
+    (SemverRange::Exact, "1.2"),
+  ];
+  for value in values {
+    for start in &starts {
+      for (range, expected) in &changes {
+        let full_value = format!("{start}{value}");
+        let full_expected = format!("{start}{expected}");
+        assert_eq!(Specifier::new(&full_value).with_range(range), Some(Specifier::new(&full_expected)));
+      }
+    }
+  }
+}
+
+#[test]
+fn to_any_returns_none_for_specifiers_without_semver_versions() {
+  for value in ["npm:foo@latest", "latest", "*", ">=1.0.0 <2.0.0", "alpha"] {
+    assert_eq!(Specifier::new(value).with_range(&SemverRange::Any), None, "{value}");
+  }
+}
+
+#[test]
+fn workspace_resolved_without_a_version_keeps_only_the_range() {
+  assert_eq!(
+    Specifier::new("workspace:latest").with_range(&SemverRange::Minor),
+    Some(Specifier::new("workspace:^"))
+  );
+}

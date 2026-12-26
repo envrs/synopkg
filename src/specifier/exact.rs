@@ -21,10 +21,7 @@ impl Exact {
 
     match Specifier::new_node_version(version_without_equals) {
       Some(node_version) => {
-        let node_range = Specifier::new_node_range(version_without_equals).unwrap_or_else(|| {
-          // Fallback: should never happen if node_version parses
-          Rc::new(node_semver::Range::parse(version_without_equals).unwrap())
-        });
+        let node_range = Specifier::new_node_range(version_without_equals).expect("pre-validated exact version");
         Specifier::Exact(Self {
           raw: raw.to_string(),
           node_version,

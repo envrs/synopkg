@@ -187,6 +187,30 @@ fn unreadable_cache_file_yields_empty_cache() {
 }
 
 #[test]
+fn a_cache_file_that_cannot_be_read_yields_empty_cache() {
+  let mut disk = MockDiskIo::new();
+  disk.fail_read_at("tmp/synopkg-test/cache.json");
+  let abs_path = disk.root().join("tmp/synopkg-test/cache.json");
+
+  let cache = Cache::load(&disk, abs_path);
+
+  assert!(cache.lookup("https://registry.npmjs.org/react").is_none());
+}
+
+#[test]
+fn save_swallows_write_failures() {
+  let mut disk = MockDiskIo::new();
+  let path = disk.root().join("tmp/synopkg-test/cache.json");
+  disk.fail_write_at("tmp/synopkg-test/cache.json");
+  let cache = Cache::load(&disk, path.clone());
+
+  cache.store("https://registry.npmjs.org/react", pkg("react", &["18.0.0"]));
+  cache.save(&disk);
+
+  assert!(disk.written_bytes(&path).is_none());
+}
+
+#[test]
 fn save_prunes_expired_entries() {
   let mut disk = MockDiskIo::new();
   let mut state = CacheState::default();

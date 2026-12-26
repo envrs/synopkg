@@ -12,6 +12,10 @@ use {
   },
 };
 
+#[cfg(test)]
+#[path = "io_test.rs"]
+mod io_test;
+
 /// Allow DI of the disk IO layer. `Sync` so that files can be read from
 /// several threads at once.
 pub trait DiskIo: Sync {

@@ -12,6 +12,10 @@ use {
   },
 };
 
+#[cfg(test)]
+#[path = "nodejs_test.rs"]
+mod nodejs_test;
+
 /// How a line begins in which the script made by `get_javascript_contents`
 /// prints a config file it has loaded: `JSON.stringify` of an object whose
 /// first key is `_tag` and has the value `Ok`.
@@ -28,7 +32,7 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<std::proces
     if start.elapsed() >= timeout {
       let _ = child.kill();
       let _ = child.wait();
-      return Err(NodeJsError::TimedOut(NODE_TIMEOUT.as_secs()));
+      return Err(NodeJsError::TimedOut(timeout.as_secs()));
     }
     thread::sleep(Duration::from_millis(20));
   }
@@ -40,6 +44,10 @@ fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<std::proces
 /// that line is seen and stops the process rather than waiting for Node.js to
 /// exit. For all other cases the process is left to exit and all output is used.
 pub(super) fn run(current_dir: &Path, args: &[&str]) -> Result<String, NodeJsError> {
+  run_with_timeout(current_dir, args, NODE_TIMEOUT)
+}
+
+fn run_with_timeout(current_dir: &Path, args: &[&str], timeout: Duration) -> Result<String, NodeJsError> {
   let mut child = Command::new("node")
     .args(args)
     .current_dir(current_dir)
@@ -76,7 +84,7 @@ pub(super) fn run(current_dir: &Path, args: &[&str]) -> Result<String, NodeJsErr
   });
 
   let start = Instant::now();
-  let output = match rx.recv_timeout(NODE_TIMEOUT) {
+  let output = match rx.recv_timeout(timeout) {
     Ok(Ok(output)) => output,
     Ok(Err(err)) => {
       let _ = child.kill();
@@ -88,7 +96,7 @@ pub(super) fn run(current_dir: &Path, args: &[&str]) -> Result<String, NodeJsErr
       let _ = child.kill();
       let _ = child.wait();
       let _ = stderr_reader.join();
-      return Err(NodeJsError::TimedOut(NODE_TIMEOUT.as_secs()));
+      return Err(NodeJsError::TimedOut(timeout.as_secs()));
     }
   };
 
@@ -99,7 +107,7 @@ pub(super) fn run(current_dir: &Path, args: &[&str]) -> Result<String, NodeJsErr
     return String::from_utf8(output).map_err(NodeJsError::InvalidUtf8);
   }
 
-  let remaining = NODE_TIMEOUT.saturating_sub(start.elapsed());
+  let remaining = timeout.saturating_sub(start.elapsed());
   let status = wait_with_timeout(&mut child, remaining)?;
   let stderr = stderr_reader
     .join()
