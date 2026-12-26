@@ -74,4 +74,9 @@ mod link_test {
     let normalized = Instance::normalize_path(&PathBuf::from("/a/b/../c/./d"));
     assert_eq!(normalized, PathBuf::from("/a/c/d"));
   }
+
+  #[test]
+  fn normalize_path_ignores_cur_dir_segments() {
+    assert_eq!(Instance::normalize_path(&PathBuf::from("./a/./b")), PathBuf::from("a/b"));
+  }
 }

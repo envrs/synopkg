@@ -160,6 +160,15 @@ fn alias_and_git_with_multiple_ranges() {
 }
 
 #[test]
+fn a_range_does_not_satisfy_an_operand_without_a_range() {
+  let ranges = [Specifier::new("^1.0.0")];
+  for non_range in ["alpha", "file:../foo", "catalog:"] {
+    let other = Specifier::new(non_range);
+    assert!(!ranges[0].satisfies_all(&[other]), "'^1.0.0' vs '{non_range}'");
+  }
+}
+
+#[test]
 fn empty_ranges_array() {
   let cases = vec!["1.2.3", "^1.2.3", "~1.2.3", "npm:pkg@1.0.0", "github:user/repo#v1.0.0"];
 

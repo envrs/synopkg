@@ -316,6 +316,18 @@ mod live_tui {
     assert_eq!(LiveTui::new().readiness(0), TuiReadiness::Empty);
     assert_eq!(LiveTui::default().readiness(0), TuiReadiness::Empty);
   }
+
+  #[test]
+  fn pick_returns_none_when_no_terminal_can_be_put_in_raw_mode() {
+    // With a controlling terminal, enabling raw mode would succeed and the
+    // picker would block waiting for keystrokes, so this path is headless-only.
+    #[cfg(unix)]
+    if std::fs::File::open("/dev/tty").is_ok() {
+      return;
+    }
+    let rows = rows(1);
+    assert_eq!(LiveTui::new().pick(&rows, 80, 24), None);
+  }
 }
 
 mod check_readiness {

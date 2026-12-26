@@ -51,3 +51,45 @@ fn specifier_none_hashes() {
   assert!(set.contains(&b));
   assert!(matches!(*b, Specifier::None));
 }
+
+/// `Specifier::eq` compares raw strings, so the inner `PartialEq` impls of
+/// `Latest`, `Major` and `Minor` are only exercised by comparing the payloads
+/// of uncached specifiers directly.
+#[test]
+fn uncached_shorthand_and_latest_payloads_compare_by_raw() {
+  let Specifier::Latest(a) = Specifier::create("*") else {
+    panic!("expected Latest")
+  };
+  let Specifier::Latest(b) = Specifier::create("latest") else {
+    panic!("expected Latest")
+  };
+  assert_ne!(a, b);
+  let Specifier::Latest(c) = Specifier::create("*") else {
+    panic!("expected Latest")
+  };
+  assert_eq!(a, c);
+
+  let Specifier::Major(a) = Specifier::create("1") else {
+    panic!("expected Major")
+  };
+  let Specifier::Major(b) = Specifier::create("2") else {
+    panic!("expected Major")
+  };
+  assert_ne!(a, b);
+  let Specifier::Major(c) = Specifier::create("1") else {
+    panic!("expected Major")
+  };
+  assert_eq!(a, c);
+
+  let Specifier::Minor(a) = Specifier::create("1.2") else {
+    panic!("expected Minor")
+  };
+  let Specifier::Minor(b) = Specifier::create("1.3") else {
+    panic!("expected Minor")
+  };
+  assert_ne!(a, b);
+  let Specifier::Minor(c) = Specifier::create("1.2") else {
+    panic!("expected Minor")
+  };
+  assert_eq!(a, c);
+}

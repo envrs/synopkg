@@ -1,6 +1,10 @@
 use {
-  super::{DEBUG_BIT, DEFAULT_LEVELS, ERROR_BIT, INFO_BIT, TRACE_BIT, WARN_BIT, levels_to_bitmask, most_verbose_level},
+  super::{
+    DEBUG_BIT, DEFAULT_LEVELS, ERROR_BIT, INFO_BIT, LOG_LEVELS, TRACE_BIT, WARN_BIT, configure, ensure_error_visible, init,
+    level_filter_to_bit, levels_to_bitmask, most_verbose_level,
+  },
   log::LevelFilter,
+  std::sync::atomic::Ordering,
 };
 
 #[test]
@@ -21,6 +25,27 @@ fn the_most_verbose_level_is_found_whatever_else_is_set() {
     LevelFilter::Trace
   );
   assert_eq!(most_verbose_level(TRACE_BIT), LevelFilter::Trace);
+}
+
+#[test]
+fn off_log_levels_are_restored_to_error_only_when_a_fatal_error_is_reported() {
+  let cli = crate::cli::Cli::parse(&[
+    "synopkg".to_string(),
+    "lint".to_string(),
+    "--log-levels".to_string(),
+    "off".to_string(),
+  ])
+  .expect("lint with off log levels should parse");
+  configure(&cli);
+  assert_eq!(LOG_LEVELS.load(Ordering::Relaxed), 0);
+  assert_eq!(level_filter_to_bit(&LevelFilter::Off), 0);
+
+  ensure_error_visible();
+  assert_eq!(LOG_LEVELS.load(Ordering::Relaxed), ERROR_BIT);
+
+  init();
+  assert_eq!(LOG_LEVELS.load(Ordering::Relaxed), ERROR_BIT);
+  LOG_LEVELS.store(DEFAULT_LEVELS, Ordering::Relaxed);
 }
 
 #[test]

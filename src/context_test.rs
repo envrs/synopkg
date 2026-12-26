@@ -378,6 +378,37 @@ fn after_a_dependency_group_match_other_groups_match_its_label_and_not_the_raw_k
 }
 
 #[test]
+fn groups_reject_unknown_dependency_types_in_every_group_kind_and_cli_filters() {
+  use {
+    crate::{context::ContextError, group_selector::GroupSelector, rcfile::from_disk::RcfileError},
+    serde_json::Value,
+  };
+
+  let configs: [Value; 3] = [
+    json!({"dependencyGroups": [{"aliasName": "L", "dependencyTypes": ["!notAType"]}]}),
+    json!({"semverGroups": [{"isIgnored": true, "dependencyTypes": ["notAType"]}]}),
+    json!({"updateGroups": [{"target": "latest", "dependencyTypes": ["notAType"]}]}),
+  ];
+  for rc in configs {
+    let mut config = test::mock::config_from_mock(rc.clone());
+    let (_, sources) = test::mock::disk_and_sources_from_mocks(vec![]);
+    let err = Groups::from_config(&mut config, &sources).err().expect("expected config error");
+    assert!(
+      matches!(err, ContextError::RcfileError(RcfileError::UnsupportedConfig(_))),
+      "{rc}: {err:?}"
+    );
+    assert!(err.to_string().contains("notAType"), "{rc}: {err}");
+  }
+
+  let mut config = test::mock::config_from_mock(json!({}));
+  config.cli.filters =
+    Some(GroupSelector::new(vec![], vec!["notAType".to_string()], String::new(), vec![], vec![]).expect("valid selector"));
+  let (_, sources) = test::mock::disk_and_sources_from_mocks(vec![]);
+  let err = Groups::from_config(&mut config, &sources).err().expect("expected filter error");
+  assert!(err.to_string().contains("notAType"), "{err}");
+}
+
+#[test]
 fn context_create_no_package_name_clone() {
   // Pins the invariant: every Instance.id ends with
   // "of {sources.all[source_idx].name()}" — package_name is read via that

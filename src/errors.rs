@@ -128,3 +128,31 @@ pub enum SynopkgError {
   #[error("Failed to determine current working directory: {0}")]
   InvalidCwd(String),
 }
+
+#[cfg(test)]
+mod errors_test {
+  use {super::*, std::path::PathBuf};
+
+  #[test]
+  fn write_error_formats_file_write_errors_specially() {
+    let err = WriteError {
+      path: PathBuf::from("/repo/package.json"),
+      error: DiskIoError::FileWrite(std::io::Error::other("disk full")),
+    };
+    let text = err.to_string();
+    assert!(text.starts_with("Failed to write /repo/package.json:"), "{text}");
+    assert!(text.contains("disk full"), "{text}");
+  }
+
+  #[test]
+  fn write_error_formats_other_disk_errors_with_the_path() {
+    let err = WriteError {
+      path: PathBuf::from("/repo/package.json"),
+      error: DiskIoError::YamlNotReadBack,
+    };
+    assert_eq!(
+      err.to_string(),
+      "/repo/package.json: The edited YAML could not be read back; the file was left unchanged"
+    );
+  }
+}

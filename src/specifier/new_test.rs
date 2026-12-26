@@ -250,3 +250,36 @@ fn exact_versions_accept_prerelease_and_build_metadata() {
   assert!(matches!(Specifier::new("1.2.3+build").as_ref(), Specifier::Exact(_)));
   assert!(matches!(Specifier::new("1.2.3-rc.1+build").as_ref(), Specifier::Exact(_)));
 }
+
+/// For each first-byte dispatch arm in `Specifier::create`, exercise both the
+/// prefix branch and the tag/unsupported fallbacks.
+#[test]
+fn prefix_dispatch_falls_back_to_tags_and_unsupported() {
+  let cases: &[(&str, &str)] = &[
+    ("^wat", "unsupported"),
+    ("~wat", "unsupported"),
+    (">wat", "unsupported"),
+    ("<wat", "unsupported"),
+    ("=wat", "unsupported"),
+    ("w1", "unsupported"),
+    ("wat", "tag"),
+    ("c1", "unsupported"),
+    ("f1", "unsupported"),
+    ("foo", "tag"),
+    ("g1", "unsupported"),
+    ("good", "tag"),
+    ("h1", "unsupported"),
+    ("hello", "tag"),
+    ("l1", "unsupported"),
+    ("lodash", "tag"),
+    ("n1", "unsupported"),
+    ("next", "tag"),
+    ("x1", "unsupported"),
+    ("xyz", "tag"),
+  ];
+  for (value, expected) in cases {
+    let specifier = Specifier::new(value);
+    assert_eq!(specifier.get_config_identifier(), *expected, "{value}");
+    assert_eq!(specifier.get_raw(), *value);
+  }
+}
