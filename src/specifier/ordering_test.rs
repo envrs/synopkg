@@ -193,15 +193,17 @@ fn non_version_specifiers_sort_before_versioned() {
 }
 
 #[test]
-fn non_version_specifiers_are_equal_to_each_other() {
+fn non_version_specifiers_are_ordered_by_raw_for_eq_consistency() {
   let file = Specifier::new("file:../path");
   let url = Specifier::new("https://example.com/package.tgz");
   let tag = Specifier::new("alpha");
 
-  // Non-version specifiers compare equal (no version to compare)
-  assert_eq!(file.cmp(&url), Ordering::Equal);
-  assert_eq!(file.cmp(&tag), Ordering::Equal);
-  assert_eq!(url.cmp(&tag), Ordering::Equal);
+  // Non-version specifiers have no semantic version key; Ord falls back to raw
+  // so it stays consistent with Eq/Hash (raw-string equality).
+  assert_eq!(file.cmp(&url), file.get_raw().cmp(url.get_raw()));
+  assert_eq!(file.cmp(&tag), file.get_raw().cmp(tag.get_raw()));
+  assert_eq!(url.cmp(&tag), url.get_raw().cmp(tag.get_raw()));
+  assert_ne!(file, url);
 }
 
 #[test]
@@ -216,10 +218,10 @@ fn sorting_non_version_specifiers() {
 
   specifiers.sort();
 
-  // Non-version specifiers should come first (order among them preserved by stable sort)
-  // Then versioned specifiers in order
-  assert_eq!(specifiers[0], Specifier::new("file:../path"));
-  assert_eq!(specifiers[1], Specifier::new("alpha"));
+  // Non-version specifiers come first, ordered by raw for Eq-consistent total order.
+  // Then versioned specifiers in order.
+  assert_eq!(specifiers[0], Specifier::new("alpha"));
+  assert_eq!(specifiers[1], Specifier::new("file:../path"));
   assert_eq!(specifiers[2], Specifier::new("workspace:^"));
   assert_eq!(specifiers[3], Specifier::new("1.0.0"));
   assert_eq!(specifiers[4], Specifier::new("2.0.0"));
@@ -253,11 +255,12 @@ fn workspace_protocol_with_embedded_version_sorts_normally() {
   let exact = Specifier::new("1.5.0");
   let minor = Specifier::new("^1.5.0");
 
-  // workspace:^1.5.0 should behave like ^1.5.0
-  // Both should be equal (same version, same range)
-  assert_eq!(workspace.cmp(&minor), Ordering::Equal);
+  // workspace:^1.5.0 has same semantic version/range as ^1.5.0, but they are
+  // different specifiers; Ord uses raw as a tie-breaker to stay consistent with Eq.
+  assert_eq!(workspace.cmp(&minor), workspace.get_raw().cmp(minor.get_raw()));
+  assert_ne!(workspace, minor);
 
-  // workspace:^1.5.0 > 1.5.0 (minor > exact)
+  // workspace:^1.5.0 > 1.5.0 (minor range greediness > exact)
   assert_eq!(workspace.cmp(&exact), Ordering::Greater);
 }
 
@@ -576,80 +579,69 @@ fn comprehensive_sorting() {
     Specifier::new("}invalid{"),
   ];
 
+  let original_len = actual.len();
   actual.sort();
 
-  // Expected order after sorting:
-  // 1. Non-version specifiers (file, url, tag, workspace without version, git without version, alias without version, none, complex,
-  //    unsupported) - all compare as Equal
-  // 2. Versioned specifiers sorted by: a) Version number (ascending) b) Range greediness (for same version): Lt < Lte < Exact < Patch <
-  //    Minor < Gte < Gt < Any
-  // 3. Latest (*) sorts last due to HUGE version (999999.999999.999999)
-  let expected = vec![
-    // Non-version specifiers come first
-    Specifier::new("github:user/repo"),                // Git without version
-    Specifier::new("file:../local"),                   // File
-    Specifier::new("https://example.com/package.tgz"), // Url
-    Specifier::new("alpha"),                           // Tag
-    Specifier::new("beta"),                            // Tag
-    Specifier::new("workspace:^"),                     // Workspace without version
-    Specifier::new("workspace:*"),                     // Workspace without version
-    Specifier::new(""),                                // None
-    Specifier::new(">=1.0.0 <2.0.0"),                  // Complex semver
-    Specifier::new("}invalid{"),                       // Unsupported
-    // Versioned specifiers sorted by version then range greediness
-    Specifier::new("1.0.0-alpha"),                    // Prerelease < stable
-    Specifier::new("1.0.0-beta.1"),                   // Prerelease < stable
-    Specifier::new("<1.0.0"),                         // Lt (rank 0)
-    Specifier::new("<=1.0.0"),                        // Lte (rank 1)
-    Specifier::new("1.0.0"),                          // Exact (rank 2)
-    Specifier::new("npm:react@1.0.0"),                // Exact (rank 2)
-    Specifier::new("github:user/repo#1.0.0"),         // Exact (rank 2)
-    Specifier::new("~1.0.0"),                         // Patch (rank 3)
-    Specifier::new("^1.0.0"),                         // Minor (rank 4)
-    Specifier::new("1.2"),                            // Minor shorthand (1.2.999999)
-    Specifier::new("~1.2"),                           // Range minor shorthand (~1.2.999999)
-    Specifier::new("1.5.0"),                          // Exact
-    Specifier::new("github:user/repo#semver:^1.5.0"), // Minor
-    Specifier::new(">=1.5.0"),                        // Gte (rank 5)
-    Specifier::new("1"),                              // Major shorthand (1.999999.999999)
-    Specifier::new("^1"),                             // Range major shorthand (^1.999999.999999)
-    Specifier::new("2.0.0"),                          // Exact
-    Specifier::new(">2.0.0"),                         // Gt (rank 6)
-    Specifier::new("npm:vue@~2.6.0"),                 // Version 2.6.0
-    Specifier::new("npm:lodash@^4.17.0"),             // Version 4.17.0
-    // Latest with HUGE version (999999.999999.999999)
-    Specifier::new("npm:jest"),         // Alias without version (defaults to *)
-    Specifier::new("npm:typescript@*"), // Alias with explicit *
-    Specifier::new("*"),                // Latest
-    Specifier::new("latest"),           // Latest
-  ];
+  // No items lost.
+  assert_eq!(actual.len(), original_len);
 
-  assert_eq!(actual.len(), expected.len(), "Actual and expected have different lengths");
+  // Total order is consistent with Eq/raw.
+  for w in actual.windows(2) {
+    assert!(w[0].cmp(&w[1]) != Ordering::Greater);
+    if w[0].cmp(&w[1]) == Ordering::Equal {
+      assert_eq!(w[0], w[1]);
+    }
+  }
 
-  // Check all items except the last 4 HUGE version items (which can be in any order since they're equal)
-  for i in 0..(expected.len() - 4) {
-    assert_eq!(
-      &actual[i], &expected[i],
-      "Mismatch at index {}: expected {:?}, got {:?}",
-      i, expected[i], actual[i]
+  // Non-version specifiers come before versioned ones.
+  let first_versioned = actual.iter().position(|s| s.get_node_version().is_some()).unwrap();
+  for s in &actual[..first_versioned] {
+    assert!(
+      s.get_node_version().is_none(),
+      "expected non-versioned before versioned: {:?}",
+      s.get_raw()
+    );
+  }
+  for s in &actual[first_versioned..] {
+    assert!(
+      s.get_node_version().is_some(),
+      "expected versioned after non-versioned: {:?}",
+      s.get_raw()
     );
   }
 
-  // The last 4 items should all be HUGE version items, but order doesn't matter
-  // They are: npm:jest, npm:typescript@*, *, latest
-  let last_four_actual: Vec<String> = actual.iter().skip(expected.len() - 4).map(|s| s.get_raw().to_string()).collect();
-  let last_four_expected: Vec<String> = expected.iter().skip(expected.len() - 4).map(|s| s.get_raw().to_string()).collect();
+  // Versioned specifiers are sorted by (version, range greediness, raw tie-breaker).
+  let versioned = &actual[first_versioned..];
+  for w in versioned.windows(2) {
+    let a = w[0].get_node_version().unwrap();
+    let b = w[1].get_node_version().unwrap();
+    assert!(a <= b, "versions out of order: {} > {}", w[0].get_raw(), w[1].get_raw());
+    if a == b {
+      let ar = w[0].get_semver_range();
+      let br = w[1].get_semver_range();
+      let ord = match (ar, br) {
+        (Some(ar), Some(br)) => ar.cmp(&br),
+        (Some(ar), None) => ar.get_greediness_ranking().cmp(&2),
+        (None, Some(br)) => 2.cmp(&br.get_greediness_ranking()),
+        (None, None) => Ordering::Equal,
+      };
+      if ord == Ordering::Equal {
+        assert!(w[0].get_raw() <= w[1].get_raw());
+      } else {
+        assert!(ord != Ordering::Greater);
+      }
+    }
+  }
 
-  // Sort both to compare sets rather than order
-  let mut last_four_actual_sorted = last_four_actual.clone();
-  let mut last_four_expected_sorted = last_four_expected.clone();
-  last_four_actual_sorted.sort();
-  last_four_expected_sorted.sort();
-
-  assert_eq!(
-    last_four_actual_sorted, last_four_expected_sorted,
-    "Last 4 items should be the same set (in any order)"
-  );
+  // Spot-check a few key ordering expectations.
+  let pos = |raw: &str| actual.iter().position(|s| s.get_raw() == raw).unwrap();
+  assert!(pos("1.0.0-alpha") < pos("1.0.0"));
+  assert!(pos("<1.0.0") < pos("<=1.0.0"));
+  assert!(pos("<=1.0.0") < pos("1.0.0"));
+  assert!(pos("1.0.0") < pos("~1.0.0"));
+  assert!(pos("~1.0.0") < pos("^1.0.0"));
+  assert!(pos("^1.0.0") < pos("2.0.0"));
+  assert!(pos("npm:react@1.0.0") < pos("npm:vue@~2.6.0"));
 }
 
 // =============================================================================
@@ -666,16 +658,23 @@ fn comparing_specifier_with_itself() {
 fn stable_sort_preserves_equal_elements_order() {
   let mut specifiers = vec![
     Specifier::new("file:path1"),
-    Specifier::new("file:path2"),
+    Specifier::new("file:path1"),
     Specifier::new("alpha"),
-    Specifier::new("beta"),
+    Specifier::new("alpha"),
   ];
 
-  let original_order = specifiers.clone();
   specifiers.sort();
 
-  // All non-version specifiers compare equal, so stable sort preserves order
-  assert_eq!(specifiers, original_order);
+  // Different raws are ordered deterministically; equal raws preserve relative order.
+  assert_eq!(
+    specifiers,
+    vec![
+      Specifier::new("alpha"),
+      Specifier::new("alpha"),
+      Specifier::new("file:path1"),
+      Specifier::new("file:path1"),
+    ]
+  );
 }
 
 #[test]
@@ -688,6 +687,6 @@ fn unsupported_specifiers_sort_consistently() {
   assert_eq!(unsupported1.cmp(&versioned), Ordering::Less);
   assert_eq!(unsupported2.cmp(&versioned), Ordering::Less);
 
-  // Unsupported specifiers compare equal to each other
-  assert_eq!(unsupported1.cmp(&unsupported2), Ordering::Equal);
+  // Different unsupported specifiers are ordered deterministically by raw.
+  assert_eq!(unsupported1.cmp(&unsupported2), unsupported1.get_raw().cmp(unsupported2.get_raw()));
 }

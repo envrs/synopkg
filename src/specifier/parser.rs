@@ -9,14 +9,36 @@ fn skip_digits(bytes: &[u8], pos: usize) -> Option<usize> {
   if i == start { None } else { Some(i) }
 }
 
-/// Check if bytes from `pos` match a tag suffix: -[a-z0-9._-]+$
+/// Check if bytes from `pos` match a prerelease/build suffix:
+/// - prerelease: `-[A-Za-z0-9.-]+`
+/// - build: `+[A-Za-z0-9.-]+`
+/// - or both (`-rc.1+build`)
 fn has_tag_suffix(bytes: &[u8], pos: usize) -> bool {
-  pos < bytes.len()
-    && bytes[pos] == b'-'
-    && bytes.len() > pos + 1
-    && bytes[pos + 1..]
-      .iter()
-      .all(|&b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_'))
+  if pos >= bytes.len() {
+    return false;
+  }
+  let mut i = pos;
+  if bytes[i] == b'-' {
+    i += 1;
+    let start = i;
+    while i < bytes.len() && matches!(bytes[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-') {
+      i += 1;
+    }
+    if i == start {
+      return false;
+    }
+  }
+  if i < bytes.len() && bytes[i] == b'+' {
+    i += 1;
+    let start = i;
+    while i < bytes.len() && matches!(bytes[i], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-') {
+      i += 1;
+    }
+    if i == start {
+      return false;
+    }
+  }
+  i > pos && i == bytes.len()
 }
 
 /// Check if bytes from `pos` match digits.digits.digits (optionally with -tag)

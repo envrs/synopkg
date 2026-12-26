@@ -28,7 +28,11 @@ impl VersionGroup {
   fn compute_severity(&self, instance: &Instance, strict: bool) -> Severity {
     let state = instance.state.borrow();
     match &*state {
-      InstanceState::Unknown | InstanceState::Valid(_) => Severity::None,
+      InstanceState::Valid(_) => Severity::None,
+      InstanceState::Unknown => {
+        // Unknown should never survive inspection; surface as suspect/error.
+        if strict { Severity::Error } else { Severity::Warn }
+      }
       InstanceState::Invalid(InvalidInstance::Unfixable(_)) | InstanceState::Invalid(InvalidInstance::Conflict(_)) => Severity::Error,
       InstanceState::Invalid(InvalidInstance::Fixable(_)) => {
         let key = state.get_name();

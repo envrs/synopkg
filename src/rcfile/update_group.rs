@@ -26,7 +26,7 @@ impl UpdateGroup {
       /* label: */ group.label,
       /* include_packages: */ group.packages,
       /* include_specifier_types: */ group.specifier_types,
-    );
+    )?;
     let policy = match (group.is_ignored, group.target.as_deref()) {
       (Some(true), None) => UpdatePolicy::Skip,
       (None | Some(false), Some("patch")) => UpdatePolicy::UpTo(UpdateTarget::Patch),

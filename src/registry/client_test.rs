@@ -75,14 +75,47 @@ fn includes_all_versions_when_none_deprecated() {
   assert!(versions.contains(&"3.0.0".to_string()));
 }
 
+#[test]
+fn deprecated_filter_treats_false_and_null_as_not_deprecated() {
+  let package_meta = PackageMeta {
+    name: "pkg".to_string(),
+    versions: {
+      let mut versions = BTreeMap::new();
+      versions.insert("1.0.0".to_string(), json!({"version": "1.0.0", "deprecated": false}));
+      versions.insert("2.0.0".to_string(), json!({"version": "2.0.0", "deprecated": null}));
+      versions.insert("3.0.0".to_string(), json!({"version": "3.0.0", "deprecated": ""}));
+      versions.insert("4.0.0".to_string(), json!({"version": "4.0.0", "deprecated": "old"}));
+      versions.insert("5.0.0".to_string(), json!({"version": "5.0.0"}));
+      versions
+    },
+    time: BTreeMap::new(),
+  };
+
+  let versions = super::package_meta_to_versions(package_meta);
+  assert!(versions.versions.contains(&"1.0.0".to_string()));
+  assert!(versions.versions.contains(&"2.0.0".to_string()));
+  assert!(versions.versions.contains(&"3.0.0".to_string()));
+  assert!(versions.versions.contains(&"5.0.0".to_string()));
+  assert!(!versions.versions.contains(&"4.0.0".to_string()));
+}
+
 /// Accepts one connection, sends what the client asked for to the returned
 /// channel, then replies with `response` and closes.
 fn serve_once(listener: TcpListener, response: String) -> mpsc::Receiver<String> {
+  serve_n(listener, response, 1)
+}
+
+fn serve_n(listener: TcpListener, response: String, n: usize) -> mpsc::Receiver<String> {
   let (sender, receiver) = mpsc::channel();
   thread::spawn(move || {
-    let (mut stream, _) = listener.accept().expect("accept a connection");
-    sender.send(read_request(&mut stream)).ok();
-    stream.write_all(response.as_bytes()).ok();
+    for _ in 0..n {
+      let (mut stream, _) = match listener.accept() {
+        Ok(v) => v,
+        Err(_) => break,
+      };
+      sender.send(read_request(&mut stream)).ok();
+      let _ = stream.write_all(response.as_bytes());
+    }
   });
   receiver
 }
@@ -203,11 +236,11 @@ fn update_url(port: u16, auth: Option<Auth>) -> UpdateUrl {
   }
 }
 
-/// Fetch `pkg` from a loopback server which answers one request with `response`
+/// Fetch `pkg` from a loopback server which answers requests with `response`
 async fn fetch_answered_with(response: String) -> Result<Arc<AllPackageVersions>, RegistryError> {
   let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
   let port = listener.local_addr().unwrap().port();
-  let _seen = serve_once(listener, response);
+  let _seen = serve_n(listener, response, 4);
   let client = LiveRegistryClient::with_builder(reqwest::Client::builder().no_proxy());
   client.fetch(&update_url(port, None)).await
 }

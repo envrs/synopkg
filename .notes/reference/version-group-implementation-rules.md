@@ -1,13 +1,13 @@
 # Version Group Implementation Rules
 
-Rules and patterns which apply across all version group visitors in
-`src/visit_packages/`. Read this before implementing or modifying any visitor.
+Rules and patterns which apply across version group implementations in
+`src/version_group/`. Read this before implementing or modifying version group behavior.
 
 ---
 
 ## The Visitor Contract
 
-Each visitor in `src/visit_packages/*.rs` receives a `&Dependency` and must
+Each version-group implementation/visitor receives a `&Dependency` and must
 call one of the following mark methods on **every** instance before returning:
 
 ```rust

@@ -46,7 +46,7 @@ jobs:
       - name: (Test) Publish rust binary package to npm
         shell: bash
         run: |
-          just --dotenv-filename .env.${{ matrix.build.NAME }} create-npm-binary-package
+          just --dotenv-filename env/${{ matrix.build.NAME }}.env create-npm-binary-package
 
   publish-npm-base:
     name: (Test) Publish npm package
@@ -68,4 +68,4 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile --filter synopkg --ignore-scripts
-          just --dotenv-filename .env.linux-x64-glibc create-npm-root-package
+          just --dotenv-filename env/linux-x64-glibc.env create-npm-root-package

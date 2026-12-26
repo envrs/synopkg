@@ -2,9 +2,9 @@ use crate::specifier::Specifier;
 
 #[derive(Debug, PartialEq)]
 pub struct Url {
-  /// - "http://insecure.com/foo.tgz"
-  /// - "https://server.com/foo.tgz"
-  /// - "https://server.com/foo.tgz"
+  /// - `<http://insecure.com/foo.tgz>`
+  /// - `<https://server.com/foo.tgz>`
+  /// - `<https://server.com/foo.tgz#commit=abc>`
   pub raw: String,
 }
 

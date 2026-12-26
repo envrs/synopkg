@@ -1,0 +1,12 @@
+## When this happens
+
+In a [Catalog](VERSION_GROUP_CATALOG) version group:
+
+- ✓ Instance is in a [Catalog](VERSION_GROUP_CATALOG) version group
+- ✓ Instance uses the `catalog:` protocol and wins out
+
+In a [Highest Semver](VERSION_GROUP_HIGHEST_SEMVER) or [Lowest Semver](VERSION_GROUP_LOWEST_SEMVER) version group:
+
+- ✓ Instance uses the `catalog:` protocol
+- ✓ The catalog it references defines the dependency
+- ! The `catalog:` protocol wins over semver

@@ -92,10 +92,10 @@ fn get_format_mismatches(rcfile: &Rcfile, contents: &Value) -> Vec<FormatMismatc
     .then(|| format::get_sorted_exports(rcfile, contents))
     .flatten()
     .map(|expected| mismatch(ExportsPropertyIsNotSorted, "/exports", expected));
-  let unsorted_az = rcfile
-    .sort_az
-    .iter()
-    .filter_map(|key| format::get_sorted_az(key, contents).map(|expected| mismatch(PropertyIsNotSortedAz, &format!("/{key}"), expected)));
+  let unsorted_az = rcfile.sort_az.iter().filter_map(|key| {
+    let pointer = format!("/{}", key.replace('~', "~0").replace('/', "~1"));
+    format::get_sorted_az(key, contents).map(|expected| mismatch(PropertyIsNotSortedAz, &pointer, expected))
+  });
 
   [unsorted_properties, unformatted_bugs, unformatted_repository, unsorted_exports]
     .into_iter()

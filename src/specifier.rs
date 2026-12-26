@@ -227,7 +227,15 @@ impl Specifier {
         }
       }
       // Star/latest
-      Some(b'*') => Latest::create(value),
+      Some(b'*') => {
+        if parser::is_latest(value) {
+          Latest::create(value)
+        } else if parser::is_tag(value) {
+          Tag::create(value)
+        } else {
+          Self::Unsupported(value.to_string())
+        }
+      }
       // Workspace protocol
       Some(b'w') => {
         if value.starts_with("workspace:") {
@@ -301,7 +309,15 @@ impl Specifier {
         }
       }
       // "x" is latest
-      Some(b'x') => Latest::create(value),
+      Some(b'x') => {
+        if parser::is_latest(value) {
+          Latest::create(value)
+        } else if parser::is_tag(value) {
+          Tag::create(value)
+        } else {
+          Self::Unsupported(value.to_string())
+        }
+      }
       // Any other alphabetic char → tag
       Some(b) if b.is_ascii_alphabetic() => {
         if parser::is_tag(value) {
@@ -850,7 +866,7 @@ impl Specifier {
   /// - Range-intersects-ranges: self and others are Ranges (checked first)
   /// - Version-satisfies-ranges: self is Version only, others are Ranges
   ///
-  /// Accepts slice of Rc<Specifier> for consistency with codebase patterns.
+  /// Accepts slice of `Rc<Specifier>` for consistency with codebase patterns.
   ///
   /// Examples:
   /// - "1.2.3" satisfies ["^1.0.0", "~1.2.0"] → true
@@ -910,18 +926,16 @@ impl Ord for Specifier {
             let self_range = self.get_semver_range();
             let other_range = other.get_semver_range();
 
-            match (self_range, other_range) {
+            let range_order = match (self_range, other_range) {
               (Some(self_r), Some(other_r)) => self_r.cmp(&other_r),
-              (Some(self_r), None) => {
-                // self has range, other doesn't (treat other as Exact)
-                // Get the greediness of self and compare with Exact (rank 2)
-                self_r.get_greediness_ranking().cmp(&2)
-              }
-              (None, Some(other_r)) => {
-                // self has no range (treat as Exact), other has range
-                2.cmp(&other_r.get_greediness_ranking())
-              }
+              (Some(self_r), None) => self_r.get_greediness_ranking().cmp(&2),
+              (None, Some(other_r)) => 2.cmp(&other_r.get_greediness_ranking()),
               (None, None) => Ordering::Equal,
+            };
+            if range_order == Ordering::Equal {
+              self.get_raw().cmp(other.get_raw())
+            } else {
+              range_order
             }
           }
           ordering => ordering,
@@ -931,8 +945,8 @@ impl Ord for Specifier {
       (Some(_), None) => Ordering::Greater,
       // Only other has version: other is greater
       (None, Some(_)) => Ordering::Less,
-      // Neither has version: they are equal
-      (None, None) => Ordering::Equal,
+      // Neither has version: fall back to raw for total, Eq-consistent ordering
+      (None, None) => self.get_raw().cmp(other.get_raw()),
     }
   }
 }

@@ -9,7 +9,7 @@ description = "Consistent dependency versions in large JavaScript Monorepos"
 license = "MIT"
 keywords = ["monorepo", "npm", "pnpm", "semver", "turborepo"]
 readme = "./README.md"
-include = ["src/**/*.rs"]
+include = ["src/**/*.rs", "LICENSE", "README.md"]
 
 [dependencies]
 async-trait = "0.1.92"

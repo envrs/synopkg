@@ -1,4 +1,4 @@
-name: Verify v14
+name: Verify v16
 
 on:
   pull_request:
@@ -37,3 +37,20 @@ jobs:
         run: just check-clippy
       - name: Cargo test
         run: just test
+
+  docs:
+    name: Docs (mdBook)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install mdBook
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook
+      - name: Lint/build docs (mdBook)
+        run: mdbook build docs
+      - name: Lint Rust API docs
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps

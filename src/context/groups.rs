@@ -13,12 +13,6 @@ use {
   std::mem,
 };
 
-/// A config file which asks for something unsupported, as the error
-/// `Context::create` returns.
-pub(super) fn unsupported(err: UnsupportedConfigError) -> ContextError {
-  ContextError::RcfileError(RcfileError::UnsupportedConfig(UnsupportedConfigErrors(vec![err])))
-}
-
 /// The groups of the config file, each list in the order its groups are
 /// tried: an instance belongs to the first of each kind which it matches.
 pub(super) struct Groups {
@@ -32,25 +26,37 @@ impl Groups {
   /// Take the groups out of the config file, having checked that they and
   /// the CLI filters name only dependency types which exist.
   pub(super) fn from_config(config: &mut Config, sources: &Sources) -> Result<Self, ContextError> {
-    // Validate every dep-type-filter selector against the post-discovery list.
-    validate_post_discovery(&config.rcfile).map_err(unsupported)?;
+    let mut errors = validate_post_discovery(&config.rcfile);
+
     let dependency = mem::take(&mut config.rcfile.dependency_groups);
     let semver = mem::take(&mut config.rcfile.semver_groups);
     let update = mem::take(&mut config.rcfile.update_groups);
-    // Auto-injects `CatalogDefs` when catalog dep types exist.
-    // @TODO: Return every error
-    let version = config.rcfile.get_version_groups(sources).map_err(unsupported)?;
-    if let Some(ref filters) = config.cli.filters {
-      // @TODO: Return every error
-      filters
-        .validate_dependency_types(&config.rcfile.all_dependency_types)
-        .map_err(unsupported)?;
+
+    let version = match config.rcfile.get_version_groups(sources) {
+      Ok(version) => Some(version),
+      Err(err) => {
+        errors.push(err);
+        None
+      }
+    };
+
+    if let Some(ref filters) = config.cli.filters
+      && let Err(err) = filters.validate_dependency_types(&config.rcfile.all_dependency_types)
+    {
+      errors.push(err);
     }
+
+    if !errors.is_empty() {
+      return Err(ContextError::RcfileError(RcfileError::UnsupportedConfig(UnsupportedConfigErrors(
+        errors,
+      ))));
+    }
+
     Ok(Self {
       dependency,
       semver,
       update,
-      version,
+      version: version.expect("version groups present when no errors"),
     })
   }
 }
@@ -58,18 +64,27 @@ impl Groups {
 /// Validate every dep-type-filter selector (`dependency_groups`,
 /// `semver_groups`, raw `version_groups`) against the post-discovery list of
 /// dependency types.
-pub(super) fn validate_post_discovery(rcfile: &Rcfile) -> Result<(), UnsupportedConfigError> {
+pub(super) fn validate_post_discovery(rcfile: &Rcfile) -> Vec<UnsupportedConfigError> {
+  let mut errors = Vec::new();
   for selector in &rcfile.dependency_groups {
-    selector.validate_dependency_types(&rcfile.all_dependency_types)?;
+    if let Err(err) = selector.validate_dependency_types(&rcfile.all_dependency_types) {
+      errors.push(err);
+    }
   }
   for group in &rcfile.semver_groups {
-    group.selector.validate_dependency_types(&rcfile.all_dependency_types)?;
+    if let Err(err) = group.selector.validate_dependency_types(&rcfile.all_dependency_types) {
+      errors.push(err);
+    }
   }
   for group in &rcfile.update_groups {
-    group.selector.validate_dependency_types(&rcfile.all_dependency_types)?;
+    if let Err(err) = group.selector.validate_dependency_types(&rcfile.all_dependency_types) {
+      errors.push(err);
+    }
   }
   for group in &rcfile.version_groups {
-    validate_raw_dep_types(&group.dependency_types, &rcfile.all_dependency_types)?;
+    if let Err(err) = validate_raw_dep_types(&group.dependency_types, &rcfile.all_dependency_types) {
+      errors.push(err);
+    }
   }
-  Ok(())
+  errors
 }

@@ -1,0 +1,7 @@
+## When this happens
+
+- ✓ Instance is in a [Highest Semver](VERSION_GROUP_HIGHEST_SEMVER) or [Lowest Semver](VERSION_GROUP_LOWEST_SEMVER) version group
+- ✘ Instance depends on a local package whose package.json version is not exact semver
+- ? We can't know what the version should be
+
+## Severity

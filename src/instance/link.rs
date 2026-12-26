@@ -64,3 +64,14 @@ impl Instance {
     components.iter().collect()
   }
 }
+
+#[cfg(test)]
+mod link_test {
+  use {super::Instance, std::path::PathBuf};
+
+  #[test]
+  fn normalize_path_resolves_dot_segments() {
+    let normalized = Instance::normalize_path(&PathBuf::from("/a/b/../c/./d"));
+    assert_eq!(normalized, PathBuf::from("/a/c/d"));
+  }
+}

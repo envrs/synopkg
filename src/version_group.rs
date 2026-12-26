@@ -228,15 +228,17 @@ impl VersionGroup {
 
   /// The group for every instance which no other group claims.
   pub fn get_catch_all() -> Self {
-    let selector = GroupSelector::new(vec![], vec![], "Default Version Group".into(), vec![], vec![]).admitting_scoped_overrides();
+    let selector = GroupSelector::new(vec![], vec![], "Default Version Group".into(), vec![], vec![])
+      .expect("built-in catch-all selector is valid")
+      .admitting_scoped_overrides();
     Self::new(selector, Rule::PreferredSemver { prefer_highest: true })
   }
 
   /// The group for the catalog definitions which no other group claims,
   /// which are the instances of these dependency types.
-  pub fn for_catalog_definitions(catalog_dependency_types: Vec<String>) -> Self {
-    let selector = GroupSelector::new(vec![], catalog_dependency_types, "Catalog Definitions".into(), vec![], vec![]);
-    Self::new(selector, Rule::CatalogDefs)
+  pub fn for_catalog_definitions(catalog_dependency_types: Vec<String>) -> Result<Self, UnsupportedConfigError> {
+    let selector = GroupSelector::new(vec![], catalog_dependency_types, "Catalog Definitions".into(), vec![], vec![])?;
+    Ok(Self::new(selector, Rule::CatalogDefs))
   }
 
   /// The group which the config file describes at `versionGroups[index]`.
@@ -252,7 +254,7 @@ impl VersionGroup {
       group.label,
       group.packages,
       group.specifier_types,
-    );
+    )?;
     Ok(Self {
       severity,
       ..Self::new(selector, rule)

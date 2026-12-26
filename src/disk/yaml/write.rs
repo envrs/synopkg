@@ -204,7 +204,7 @@ pub fn write_rendered_yaml_file<D: DiskIo>(
   })
 }
 
-fn apply_indent_override(file: &mut YamlFile, indent_override: Option<&str>) {
+pub(crate) fn apply_indent_override(file: &mut YamlFile, indent_override: Option<&str>) {
   if let (true, Some(indent)) = (file.raw.is_empty(), indent_override) {
     file.formatting = DetectedFormatting {
       indent: indent.to_string(),

@@ -546,9 +546,8 @@ fn additional_help() -> String {
 }
 
 fn validate_source(value: &str) -> Result<String, String> {
-  if value.ends_with(".json") {
-    Ok(value.to_string())
-  } else {
-    Err("must end with '.json'".to_string())
+  if value.trim().is_empty() {
+    return Err("must not be empty".to_string());
   }
+  Ok(value.to_string())
 }

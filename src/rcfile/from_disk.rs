@@ -84,16 +84,19 @@ impl Rcfile {
 
     let from_javascript_path = |filepath: &Path| -> Option<Loaded> {
       Some(filepath).filter(|filepath| io.path_exists(filepath)).map(|filepath| {
-        let nodejs_script = get_javascript_contents(filepath);
+        let nodejs_script = get_javascript_contents();
         let is_typescript = filepath.to_string_lossy().ends_with("ts");
-        let mut args = vec![];
+        let file_path_arg = filepath.to_string_lossy().to_string();
+        let mut args: Vec<&str> = vec![];
 
         if is_typescript {
           args.push("--experimental-strip-types");
         }
 
         args.push("--eval");
-        args.push(&nodejs_script);
+        args.push(nodejs_script);
+        args.push("--");
+        args.push(&file_path_arg);
 
         let result = io
           .exec_node_command(&disk.cwd, &args)
@@ -191,6 +194,48 @@ impl Rcfile {
       .or_else(|| from_javascript_path(&disk.cwd.join("synopkg.config.cjs")))
       .or_else(from_package_json_config_property);
 
+    if cli.config_path.is_none() {
+      let mut found = Vec::new();
+      for name in [
+        ".synopkgrc",
+        ".synopkgrc.json",
+        ".synopkgrc.yaml",
+        ".synopkgrc.yml",
+        ".synopkgrc.js",
+        ".synopkgrc.ts",
+        ".synopkgrc.mjs",
+        ".synopkgrc.cjs",
+        "synopkg.config.js",
+        "synopkg.config.ts",
+        "synopkg.config.mjs",
+        "synopkg.config.cjs",
+      ] {
+        if io.path_exists(&disk.cwd.join(name)) {
+          found.push(name.to_string());
+        }
+      }
+      let has_pkg_prop = disk
+        .package_json_root()
+        .and_then(|file| {
+          file
+            .contents
+            .pointer("/synopkg")
+            .or_else(|| file.contents.pointer("/config/synopkg"))
+            .map(|_| true)
+        })
+        .unwrap_or(false);
+      if has_pkg_prop {
+        found.push("package.json synopkg/config.synopkg property".to_string());
+      }
+      if found.len() > 1 {
+        log::warn!(
+          "Multiple synopkg config sources found ({}); using '{}'. Remove or consolidate duplicates to avoid ambiguity.",
+          found.join(", "),
+          found[0]
+        );
+      }
+    }
+
     if let Some((config, result)) = raw_rcfile {
       let in_config = |error: RcfileError| RcfileError::InConfig {
         config: config.clone(),
@@ -202,8 +247,7 @@ impl Rcfile {
         raw_rcfile
           .validate_unknown_fields()
           .map_err(|config_errors| in_config(RcfileError::UnsupportedConfig(UnsupportedConfigErrors(config_errors))))?;
-        let rcfile = Rcfile::try_from(raw_rcfile)
-          .map_err(|config_error| in_config(RcfileError::UnsupportedConfig(UnsupportedConfigErrors(vec![config_error]))))?;
+        let rcfile = Rcfile::from_raw(raw_rcfile).map_err(|config_errors| in_config(RcfileError::UnsupportedConfig(config_errors)))?;
         Ok(File {
           filepath: file.filepath,
           formatting: file.formatting,

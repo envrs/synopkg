@@ -1,8 +1,12 @@
 use crate::group_selector::pattern_matcher::PatternMatcher;
 
+fn p(pattern: &str) -> PatternMatcher {
+  PatternMatcher::try_from_pattern(pattern).unwrap()
+}
+
 #[test]
 fn from_pattern_exact() {
-  let matcher = PatternMatcher::from_pattern("react");
+  let matcher = p("react");
   assert!(matches!(matcher, PatternMatcher::Exact(_)));
   assert!(matcher.is_match("react"));
   assert!(!matcher.is_match("react-dom"));
@@ -11,7 +15,7 @@ fn from_pattern_exact() {
 
 #[test]
 fn from_pattern_prefix_with_slash_star_star() {
-  let matcher = PatternMatcher::from_pattern("@aws-sdk/**");
+  let matcher = p("@aws-sdk/**");
   assert!(matches!(matcher, PatternMatcher::Prefix(_)));
   assert!(matcher.is_match("@aws-sdk/client-s3"));
   assert!(matcher.is_match("@aws-sdk/client-dynamodb"));
@@ -22,7 +26,7 @@ fn from_pattern_prefix_with_slash_star_star() {
 
 #[test]
 fn from_pattern_prefix_scoped_package() {
-  let matcher = PatternMatcher::from_pattern("@types/**");
+  let matcher = p("@types/**");
   assert!(matches!(matcher, PatternMatcher::Prefix(_)));
   assert!(matcher.is_match("@types/node"));
   assert!(matcher.is_match("@types/react"));
@@ -32,7 +36,7 @@ fn from_pattern_prefix_scoped_package() {
 
 #[test]
 fn from_pattern_suffix_with_star_star_slash() {
-  let matcher = PatternMatcher::from_pattern("**-loader");
+  let matcher = p("**-loader");
   assert!(matches!(matcher, PatternMatcher::Suffix(_)));
   assert!(matcher.is_match("css-loader"));
   assert!(matcher.is_match("style-loader"));
@@ -43,7 +47,7 @@ fn from_pattern_suffix_with_star_star_slash() {
 
 #[test]
 fn from_pattern_suffix_with_star_star() {
-  let matcher = PatternMatcher::from_pattern("**-test");
+  let matcher = p("**-test");
   assert!(matches!(matcher, PatternMatcher::Suffix(_)));
   assert!(matcher.is_match("my-test"));
   assert!(matcher.is_match("another-test"));
@@ -52,7 +56,7 @@ fn from_pattern_suffix_with_star_star() {
 
 #[test]
 fn from_pattern_star_star_slash_matches_only_at_a_path_boundary() {
-  let matcher = PatternMatcher::from_pattern("**/zoo");
+  let matcher = p("**/zoo");
   assert!(matches!(matcher, PatternMatcher::PathSuffix(_)));
   assert!(matcher.is_match("zoo"));
   assert!(matcher.is_match("@scope/zoo"));
@@ -65,7 +69,7 @@ fn from_pattern_star_star_slash_matches_only_at_a_path_boundary() {
 
 #[test]
 fn from_pattern_glob_complex() {
-  let matcher = PatternMatcher::from_pattern("**/test/**");
+  let matcher = p("**/test/**");
   assert!(matches!(matcher, PatternMatcher::Glob(_)));
   assert!(matcher.is_match("foo/test/bar"));
   assert!(matcher.is_match("test/bar"));
@@ -74,7 +78,7 @@ fn from_pattern_glob_complex() {
 
 #[test]
 fn from_pattern_glob_with_question_mark() {
-  let matcher = PatternMatcher::from_pattern("react?");
+  let matcher = p("react?");
   assert!(matches!(matcher, PatternMatcher::Glob(_)));
   assert!(matcher.is_match("reacta"));
   assert!(matcher.is_match("react1"));
@@ -84,7 +88,7 @@ fn from_pattern_glob_with_question_mark() {
 
 #[test]
 fn from_pattern_glob_with_brackets() {
-  let matcher = PatternMatcher::from_pattern("react[0-9]");
+  let matcher = p("react[0-9]");
   assert!(matches!(matcher, PatternMatcher::Glob(_)));
   assert!(matcher.is_match("react1"));
   assert!(matcher.is_match("react9"));
@@ -94,41 +98,43 @@ fn from_pattern_glob_with_brackets() {
 
 #[test]
 fn from_pattern_prefix_with_wildcard_in_prefix_falls_back_to_glob() {
-  let matcher = PatternMatcher::from_pattern("@*/client/**");
+  let matcher = p("@*/client/**");
   assert!(matches!(matcher, PatternMatcher::Glob(_)));
 }
 
 #[test]
 fn from_pattern_suffix_with_wildcard_in_suffix_falls_back_to_glob() {
-  let matcher = PatternMatcher::from_pattern("**/*-loader");
+  let matcher = p("**/*-loader");
   assert!(matches!(matcher, PatternMatcher::Glob(_)));
 }
 
 #[test]
 fn is_match_handles_empty_strings() {
-  let exact = PatternMatcher::from_pattern("react");
+  let exact = p("react");
   assert!(!exact.is_match(""));
 
-  let prefix = PatternMatcher::from_pattern("@aws/**");
+  let prefix = p("@aws/**");
   assert!(!prefix.is_match(""));
 
-  let suffix = PatternMatcher::from_pattern("**-loader");
+  let suffix = p("**-loader");
   assert!(!suffix.is_match(""));
 }
 
 #[test]
 fn try_from_pattern_returns_invalid_glob_errors() {
   assert!(PatternMatcher::try_from_pattern("react[").is_err());
+  assert!(PatternMatcher::try_from_pattern("[").is_err());
+  assert!(PatternMatcher::try_from_pattern("[z-a]").is_err());
 }
 
 #[test]
 fn debug_formats_each_matcher_variant() {
   let cases = [
-    (PatternMatcher::from_pattern("react"), "Exact(\"react\")"),
-    (PatternMatcher::from_pattern("@scope/**"), "Prefix(\"@scope/\")"),
-    (PatternMatcher::from_pattern("**-loader"), "Suffix(\"-loader\")"),
-    (PatternMatcher::from_pattern("**/zoo"), "PathSuffix(\"zoo\")"),
-    (PatternMatcher::from_pattern("react?"), "Glob(...)"),
+    (p("react"), "Exact(\"react\")"),
+    (p("@scope/**"), "Prefix(\"@scope/\")"),
+    (p("**-loader"), "Suffix(\"-loader\")"),
+    (p("**/zoo"), "PathSuffix(\"zoo\")"),
+    (p("react?"), "Glob(...)"),
   ];
 
   for (matcher, expected) in cases {

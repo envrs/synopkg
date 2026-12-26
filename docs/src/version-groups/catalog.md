@@ -1,0 +1,79 @@
+Require dependencies to be defined in a [pnpm](HREF_PNPM), [Bun](https://bun.sh) or [Yarn](https://yarnpkg.com/features/catalogs) catalog and consumed via the `catalog:` protocol. Catalog definitions live in `pnpm-workspace.yaml` at `/catalog` and `/catalogs/{name}` (pnpm), the root `package.json` at `/catalog`, `/catalogs/{name}`, `/workspaces/catalog`, or `/workspaces/catalogs/{name}` (Bun), or the root `.yarnrc.yml` at `catalog` and `catalogs.{name}` (Yarn).
+
+Use this group when you want a single source of truth for a dependency's version across the monorepo. Members of the group must either be a catalog definition or use `catalog:` / `catalog:{name}` to point at one. Synopkg will fix instances that use a literal version specifier by replacing them with `catalog:` and, where needed, inserting the dependency into the catalog.
+
+When no catalog yet exists and the project uses pnpm or Bun, Synopkg creates the implicit `default` catalog at fix time, as `catalog`. When `catalogs.default` already exists, entries are added to it instead. The default catalog is `catalog` or `catalogs.default`; defining both is an error. In a Yarn project it adds entries to the top-level `catalog` in `.yarnrc.yml`, creating the file if needed, but only when the project is known to use Yarn 4.10.0 or later: the root package.json `packageManager` is `yarn@4.10.0` or later (not a prerelease), or `.yarnrc.yml` already has a `catalog` or `catalogs` key. For npm, Yarn classic, Yarn before 4.10, or unknown package managers there is no catalog system to write to and instances are flagged as [CannotInferCatalogFile](STATUS_CANNOT_INFER_CATALOG_FILE).
+
+## Configuration
+
+### policy `Required`
+
+Set the policy to `"catalog"` to enable this behaviour for a Version Group.
+
+```json title=".synopkgrc.json"
+{
+  "versionGroups": [
+    {
+      "label": "All production deps must come from the catalog",
+      "dependencyTypes": ["prod"],
+      "policy": "catalog"
+    }
+  ]
+}
+```
+
+### dependencies `Optional`
+
+### dependencyTypes `Optional`
+
+### specifierTypes `Optional`
+
+### label `Optional`
+
+### packages `Optional`
+
+### severity `Optional`
+
+```json title=".synopkgrc.json"
+{
+  "versionGroups": [
+    {
+      "label": "All production deps must come from the catalog",
+      "dependencyTypes": ["prod"],
+      "policy": "catalog",
+      "severity": {
+        "NotUsingCatalog": "error",
+        "MissingFromCatalog": "warn"
+      }
+    }
+  ]
+}
+```
+
+## Status Codes
+
+These are all the issues that a {frontmatter.title} Version Group can find:
+
+### Valid
+
+- [IsCatalog](STATUS_IS_CATALOG)
+- [IsCatalogDefinition](STATUS_IS_CATALOG_DEFINITION)
+- [IsScopedOverride](STATUS_IS_SCOPED_OVERRIDE)
+- [IsOverrideRemoval](STATUS_IS_OVERRIDE_REMOVAL)
+- [IsOverrideReference](STATUS_IS_OVERRIDE_REFERENCE)
+
+### Fixable
+
+- [NotUsingCatalog](STATUS_NOT_USING_CATALOG)
+- [MissingFromCatalog](STATUS_MISSING_FROM_CATALOG)
+
+### Unfixable
+
+- [NotUsingCatalogAndCatalogUnknown](STATUS_NOT_USING_CATALOG_AND_CATALOG_UNKNOWN)
+- [MissingFromCatalogAndNonSemverMismatch](STATUS_MISSING_FROM_CATALOG_AND_NON_SEMVER_MISMATCH)
+- [CannotInferCatalogFile](STATUS_CANNOT_INFER_CATALOG_FILE)
+
+### Suspect
+
+- [DependsOnMissingCatalogDefinition](STATUS_DEPENDS_ON_MISSING_CATALOG_DEFINITION)
+- [RefuseToCatalogLocal](STATUS_REFUSE_TO_CATALOG_LOCAL)

@@ -31,6 +31,9 @@ pub async fn synopkg<D: DiskIo>(
   env: &Env,
   registry_client: Option<Arc<dyn RegistryClient>>,
 ) -> Result<(Context, Option<RegistryUpdates>), SynopkgError> {
+  if let Some(notice) = deprecated::notice_for(cli.subcommand) {
+    return Err(deprecated::show(notice));
+  }
   let ctx = analyse(cli, io, env)?;
   let registry_updates = fetch_updates(&ctx, registry_client).await?;
   let ctx = inspect(ctx, &registry_updates);

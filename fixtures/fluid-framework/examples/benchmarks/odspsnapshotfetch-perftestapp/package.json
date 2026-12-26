@@ -1,38 +1,8 @@
 {
 	"name": "@fluid-example/odspsnapshotfetch-perftestapp",
-	"version": "2.91.0",
-	"private": true,
 	"description": "Benchmark binary vs. json download",
-	"homepage": "https://fluidframework.com",
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/microsoft/FluidFramework.git",
-		"directory": "examples/benchmarks/odspsnapshotfetch-perftestapp"
-	},
-	"license": "MIT",
+	"version": "2.91.0",
 	"author": "Microsoft and contributors",
-	"type": "module",
-	"scripts": {
-		"build": "fluid-build . --task build",
-		"build:compile": "fluid-build . --task compile",
-		"build:esnext": "tsc --project ./tsconfig.json",
-		"check:biome": "biome check .",
-		"check:format": "npm run check:biome",
-		"clean": "rimraf --glob dist lib \"**/*.tsbuildinfo\" \"**/*.build.log\"",
-		"dev": "npm run webpack:dev",
-		"eslint": "eslint --quiet --format stylish src",
-		"eslint:fix": "eslint --quiet --format stylish src --fix --fix-type problem,suggestion,layout",
-		"format": "npm run format:biome",
-		"format:biome": "biome check . --write",
-		"lint": "fluid-build . --task lint",
-		"lint:fix": "fluid-build . --task eslint:fix --task format",
-		"prepack": "npm run webpack",
-		"start": "npm run start:spo-df",
-		"start:spo": "node lib/expressApp.js --env mode=spo",
-		"start:spo-df": "node lib/expressApp.js --env mode=spo-df",
-		"webpack": "webpack --env production",
-		"webpack:dev": "webpack --env development"
-	},
 	"dependencies": {
 		"@fluidframework/core-utils": "workspace:~",
 		"@fluidframework/driver-definitions": "workspace:~",
@@ -72,6 +42,36 @@
 		"webpack-hot-middleware": "^2.25.3",
 		"webpack-merge": "^6.0.1"
 	},
+	"homepage": "https://fluidframework.com",
+	"license": "MIT",
+	"private": true,
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/microsoft/FluidFramework.git",
+		"directory": "examples/benchmarks/odspsnapshotfetch-perftestapp"
+	},
+	"scripts": {
+		"build": "fluid-build . --task build",
+		"build:compile": "fluid-build . --task compile",
+		"build:esnext": "tsc --project ./tsconfig.json",
+		"check:biome": "biome check .",
+		"check:format": "npm run check:biome",
+		"clean": "rimraf --glob dist lib \"**/*.tsbuildinfo\" \"**/*.build.log\"",
+		"dev": "npm run webpack:dev",
+		"eslint": "eslint --quiet --format stylish src",
+		"eslint:fix": "eslint --quiet --format stylish src --fix --fix-type problem,suggestion,layout",
+		"format": "npm run format:biome",
+		"format:biome": "biome check . --write",
+		"lint": "fluid-build . --task lint",
+		"lint:fix": "fluid-build . --task eslint:fix --task format",
+		"prepack": "npm run webpack",
+		"start": "npm run start:spo-df",
+		"start:spo": "node lib/expressApp.js --env mode=spo",
+		"start:spo-df": "node lib/expressApp.js --env mode=spo-df",
+		"webpack": "webpack --env production",
+		"webpack:dev": "webpack --env development"
+	},
+	"type": "module",
 	"typeValidation": {
 		"disabled": true
 	}

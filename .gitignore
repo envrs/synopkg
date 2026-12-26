@@ -13,3 +13,7 @@ node_modules/
 npm/packages/
 site/.link-checker
 target/
+
+# mdBook output
+docs/book/
+dist/

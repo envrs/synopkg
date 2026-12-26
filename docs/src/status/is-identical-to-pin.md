@@ -1,0 +1,5 @@
+## When this happens
+
+- ✓ Instance is in a [Pinned](VERSION_GROUP_PINNED) version group
+- ✓ Instance is identical to its pinned version group
+- ✓ Instance matches its [With Range](SEMVER_GROUP_WITH_RANGE) semver group

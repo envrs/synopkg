@@ -85,21 +85,36 @@ fn is_walkable(entry: &ignore::DirEntry, scope: &WalkScope) -> bool {
 }
 
 /// Is this walked entry a `.json` file, or a link to one? Links to
-/// directories are still not entered.
-fn is_json_file(entry: &ignore::DirEntry) -> bool {
-  entry.file_name().to_string_lossy().ends_with(".json")
+/// directories are still not entered. Symlinks that resolve outside the
+/// workspace root are ignored.
+fn is_json_file(entry: &ignore::DirEntry, root: &Path) -> bool {
+  let is_json = entry.file_name().to_string_lossy().ends_with(".json")
     && entry
       .file_type()
-      .is_some_and(|t| t.is_file() || (t.is_symlink() && entry.path().is_file()))
+      .is_some_and(|t| t.is_file() || (t.is_symlink() && entry.path().is_file()));
+  if !is_json {
+    return false;
+  }
+  is_within_root(entry.path(), root)
+}
+
+fn is_within_root(path: &Path, root: &Path) -> bool {
+  let Ok(root) = root.canonicalize() else { return true };
+  match path.canonicalize() {
+    Ok(resolved) => resolved.starts_with(&root),
+    // Broken/unreadable symlinks are not walkable json files anyway.
+    Err(_) => false,
+  }
 }
 
 /// Walk on one thread, logging each error as it is met. The paths come
 /// back depth first, with the entries of each directory in the order the
 /// file system lists them.
 pub(super) fn walk_sequentially(builder: &mut ignore::WalkBuilder, scope: &Arc<WalkScope>) -> Vec<PathBuf> {
-  let scope = Arc::clone(scope);
+  let scope_for_filter = Arc::clone(scope);
+  let root = scope.root.clone();
   builder
-    .filter_entry(move |entry| is_walkable(entry, &scope))
+    .filter_entry(move |entry| is_walkable(entry, &scope_for_filter))
     .build()
     .filter_map(|result| match result {
       Ok(entry) => Some(entry),
@@ -108,7 +123,7 @@ pub(super) fn walk_sequentially(builder: &mut ignore::WalkBuilder, scope: &Arc<W
         None
       }
     })
-    .filter(is_json_file)
+    .filter(move |entry| is_json_file(entry, &root))
     .map(|entry| entry.into_path())
     .collect()
 }
@@ -148,17 +163,19 @@ pub(super) fn walk_in_parallel(
   found_files: Option<mpsc::Sender<PathBuf>>,
 ) -> Option<Vec<PathBuf>> {
   let scope = Arc::clone(scope);
+  let root = root.to_path_buf();
   let seen: Arc<Mutex<Vec<WalkedEntry>>> = Arc::new(Mutex::new(Vec::new()));
   let failed = AtomicBool::new(false);
   let mut builder = builder.clone();
   let seen_by_filter = Arc::clone(&seen);
+  let root_for_filter = root.clone();
   builder
     .filter_entry(move |entry| {
       if !is_walkable(entry, &scope) {
         return false;
       }
       let path = entry.path().to_path_buf();
-      let is_json_file = is_json_file(entry);
+      let is_json_file = is_json_file(entry, &root_for_filter);
       if is_json_file && let Some(found_files) = &found_files {
         // Fails only if nothing is receiving, which the caller then sees
         let _ = found_files.send(path.clone());
@@ -184,7 +201,7 @@ pub(super) fn walk_in_parallel(
     return None;
   }
   let seen = mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner));
-  sort_into_walk_order(root, &seen)
+  sort_into_walk_order(&root, &seen)
 }
 
 /// Threads which read and parse files while the walk is still finding

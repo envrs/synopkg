@@ -5,8 +5,10 @@ use {
   std::{
     io::{BufRead, BufReader, Read},
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
     thread,
+    time::{Duration, Instant},
   },
 };
 
@@ -15,50 +17,95 @@ use {
 /// first key is `_tag` and has the value `Ok`.
 const OK_PREFIX: &[u8] = br#"{"_tag":"Ok","#;
 
+const NODE_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn wait_with_timeout(child: &mut Child, timeout: Duration) -> Result<std::process::ExitStatus, NodeJsError> {
+  let start = Instant::now();
+  loop {
+    if let Some(status) = child.try_wait().map_err(NodeJsError::ExecutionFailed)? {
+      return Ok(status);
+    }
+    if start.elapsed() >= timeout {
+      let _ = child.kill();
+      let _ = child.wait();
+      return Err(NodeJsError::TimedOut(NODE_TIMEOUT.as_secs()));
+    }
+    thread::sleep(Duration::from_millis(20));
+  }
+}
+
 /// Run `node` with `args` in `current_dir` and return what it prints.
 ///
-/// Node.js takes a millisecond or more to shut down once a script has
-/// finished. The script which loads a config file prints the config as one
-/// line, so when a successful result (see `OK_PREFIX`) is the first line
-/// Node.js prints, it is returned straight away and the process is stopped
-/// rather than waited for. Whatever Node.js would have gone on to do is then
-/// not done, and how it would have exited is not known. In every other case
-/// the process is left to exit and all of its output is used.
+/// For a successful config result (a single OK JSON line), returns as soon as
+/// that line is seen and stops the process rather than waiting for Node.js to
+/// exit. For all other cases the process is left to exit and all output is used.
 pub(super) fn run(current_dir: &Path, args: &[&str]) -> Result<String, NodeJsError> {
   let mut child = Command::new("node")
     .args(args)
     .current_dir(current_dir)
+    .env_remove("NODE_OPTIONS")
+    .env_remove("NODE_PATH")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
     .spawn()
     .map_err(NodeJsError::ExecutionFailed)?;
+
   let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
   let mut stderr = child.stderr.take().expect("stderr is piped");
-  // Read on another thread, so that Node.js is never left waiting for room
-  // to write to one stream while the other is being read
+
+  // Read stderr on another thread so Node.js never blocks on a full pipe.
   let stderr_reader = thread::spawn(move || {
     let mut bytes = Vec::new();
     stderr.read_to_end(&mut bytes).map(|_| bytes)
   });
 
-  let mut output = Vec::new();
-  let first_line = stdout.read_until(b'\n', &mut output);
-  if first_line.is_ok() && output.starts_with(OK_PREFIX) && output.ends_with(b"\n") {
+  // Read stdout on another thread so the main thread can enforce a timeout
+  // even when Node hangs before producing output.
+  let (tx, rx) = mpsc::channel::<Result<Vec<u8>, std::io::Error>>();
+  thread::spawn(move || {
+    let mut output = Vec::new();
+    let result = stdout.read_until(b'\n', &mut output).and_then(|_| {
+      if output.starts_with(OK_PREFIX) && output.ends_with(b"\n") {
+        Ok(())
+      } else {
+        stdout.read_to_end(&mut output).map(|_| ())
+      }
+    });
+    let _ = tx.send(result.map(|_| output));
+  });
+
+  let start = Instant::now();
+  let output = match rx.recv_timeout(NODE_TIMEOUT) {
+    Ok(Ok(output)) => output,
+    Ok(Err(err)) => {
+      let _ = child.kill();
+      let _ = child.wait();
+      let _ = stderr_reader.join();
+      return Err(NodeJsError::ExecutionFailed(err));
+    }
+    Err(_) => {
+      let _ = child.kill();
+      let _ = child.wait();
+      let _ = stderr_reader.join();
+      return Err(NodeJsError::TimedOut(NODE_TIMEOUT.as_secs()));
+    }
+  };
+
+  if output.starts_with(OK_PREFIX) && output.ends_with(b"\n") {
     let _ = child.kill();
-    // Nothing waits for the process to be gone, or for the rest of stderr
-    thread::spawn(move || child.wait());
+    let _ = child.wait();
+    let _ = stderr_reader.join();
     return String::from_utf8(output).map_err(NodeJsError::InvalidUtf8);
   }
 
-  first_line
-    .and_then(|_| stdout.read_to_end(&mut output))
-    .map_err(NodeJsError::ExecutionFailed)?;
-  let status = child.wait().map_err(NodeJsError::ExecutionFailed)?;
+  let remaining = NODE_TIMEOUT.saturating_sub(start.elapsed());
+  let status = wait_with_timeout(&mut child, remaining)?;
   let stderr = stderr_reader
     .join()
-    .expect("the thread reading stderr does not panic")
+    .unwrap_or_else(|_| Ok(Vec::new()))
     .map_err(NodeJsError::ExecutionFailed)?;
+
   if status.success() {
     String::from_utf8(output).map_err(NodeJsError::InvalidUtf8)
   } else {

@@ -1,0 +1,12 @@
+## When this happens
+
+- ✓ Instance is a [pnpm override](https://pnpm.io/settings#overrides), in `pnpm-workspace.yaml`, or in `pnpm.overrides` read by a custom type, whose value is `"-"`
+- ✓ Its version group is not a banned, ignored or pinned group
+
+An npm override of `-`, and a `-` in `dependencies` or `resolutions`, are not removals, and are treated as any other version.
+
+## Why it is valid
+
+`"-"` tells pnpm to remove `zoo`, so it has no version to compare with its siblings'. It does not decide the version they should use either, and `synopkg fix` leaves it as it is.
+
+Banned, ignored and pinned [version groups](../version-groups.md) still apply: a pinned group overwrites the value, a banned group removes the instance and an ignored group ignores it. [Semver groups](../semver-groups.md) do not change it.

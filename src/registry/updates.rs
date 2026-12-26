@@ -97,7 +97,7 @@ impl RegistryUpdates {
     release_age: &ReleaseAgePolicy,
   ) -> Self {
     let client = Arc::clone(client);
-    let semaphore = Arc::new(Semaphore::new(max_concurrent_requests));
+    let semaphore = Arc::new(Semaphore::new(max_concurrent_requests.max(1)));
     let progress_bars = Arc::new(MultiProgress::new());
     let mut handles: Vec<(Pending, FetchHandle)> = vec![];
     let mut updates_by_internal_name: HashMap<String, Vec<Rc<Specifier>>> = HashMap::new();
@@ -192,19 +192,25 @@ pub(crate) fn age_cutoff_unix_seconds(minimum_release_age_minutes: u64) -> Optio
 }
 
 /// `true` when the version was published after the cutoff and so should
-/// be filtered out. Versions absent from `times` are kept.
+/// be filtered out. When an age gate is active, missing or unparseable
+/// publish times for a version are excluded (fail closed). When the registry
+/// provides no publish times at all, filtering is skipped and the caller
+/// reports the host as untimed.
 pub(crate) fn is_too_recent(version: &str, times: &HashMap<String, String>, cutoff_unix_seconds: Option<i64>) -> bool {
   let Some(cutoff) = cutoff_unix_seconds else { return false };
-  let Some(timestamp) = times.get(version) else { return false };
+  if times.is_empty() {
+    return false;
+  }
+  let Some(timestamp) = times.get(version) else { return true };
   match parse_rfc3339_to_unix_seconds(timestamp) {
     Some(published_at) => published_at > cutoff,
-    None => false,
+    None => true,
   }
 }
 
 /// Parse an RFC 3339 / ISO 8601 timestamp such as
-/// `"2024-01-15T10:30:00.000Z"` into UNIX seconds. Returns `None` for
-/// any input that does not match the npm registry's fixed format.
+/// `"2024-01-15T10:30:00.000Z"` or `"2024-01-15T10:30:00+00:00"` into UNIX
+/// seconds. Returns `None` for malformed input.
 ///
 /// Implements Howard Hinnant's date algorithm
 /// (<https://howardhinnant.github.io/date_algorithms.html>) for the
@@ -212,7 +218,7 @@ pub(crate) fn is_too_recent(version: &str, times: &HashMap<String, String>, cuto
 /// crate for one call site.
 pub(crate) fn parse_rfc3339_to_unix_seconds(s: &str) -> Option<i64> {
   let bytes = s.as_bytes();
-  if bytes.len() < 20 || !s.ends_with('Z') {
+  if bytes.len() < 20 {
     return None;
   }
   let year: i32 = std::str::from_utf8(&bytes[0..4]).ok()?.parse().ok()?;
@@ -239,6 +245,39 @@ pub(crate) fn parse_rfc3339_to_unix_seconds(s: &str) -> Option<i64> {
   if !(1..=12).contains(&month) || day == 0 || day > 31 || hour > 23 || minute > 59 || second > 60 {
     return None;
   }
+
+  // timezone: Z, or +HH:MM / -HH:MM (optionally preceded by fractional seconds)
+  let mut tz_index = 19usize;
+  if tz_index < bytes.len() && bytes[tz_index] == b'.' {
+    tz_index += 1;
+    let frac_start = tz_index;
+    while tz_index < bytes.len() && bytes[tz_index].is_ascii_digit() {
+      tz_index += 1;
+    }
+    if tz_index == frac_start {
+      return None;
+    }
+  }
+  if tz_index >= bytes.len() {
+    return None;
+  }
+  let offset_seconds: i64 = match bytes[tz_index] {
+    b'Z' if tz_index + 1 == bytes.len() => 0,
+    b'+' | b'-' => {
+      let sign: i64 = if bytes[tz_index] == b'+' { 1 } else { -1 };
+      if tz_index + 6 != bytes.len() || bytes[tz_index + 3] != b':' {
+        return None;
+      }
+      let off_h: i64 = std::str::from_utf8(&bytes[tz_index + 1..tz_index + 3]).ok()?.parse().ok()?;
+      let off_m: i64 = std::str::from_utf8(&bytes[tz_index + 4..tz_index + 6]).ok()?.parse().ok()?;
+      if off_h > 23 || off_m > 59 {
+        return None;
+      }
+      sign * (off_h * 3600 + off_m * 60)
+    }
+    _ => return None,
+  };
+
   let y = if month <= 2 { year - 1 } else { year };
   let era = if y >= 0 { y } else { y - 399 } / 400;
   let yoe = (y - era * 400) as u32;
@@ -246,7 +285,7 @@ pub(crate) fn parse_rfc3339_to_unix_seconds(s: &str) -> Option<i64> {
   let doy = (153 * m + 2) / 5 + day - 1;
   let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
   let days_since_epoch = era as i64 * 146097 + doe as i64 - 719468;
-  Some(days_since_epoch * 86400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64)
+  Some(days_since_epoch * 86400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64 - offset_seconds)
 }
 
 /// Return a request for every dependency we should query the registry for

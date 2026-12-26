@@ -20,8 +20,12 @@ fn parses_unix_epoch() {
 }
 
 #[test]
-fn rejects_non_z_timezone() {
-  assert!(parse_rfc3339_to_unix_seconds("2024-01-15T10:30:00+00:00").is_none());
+fn parses_rfc3339_with_numeric_utc_offset() {
+  assert_eq!(parse_rfc3339_to_unix_seconds("2024-01-15T10:30:00+00:00"), Some(1705314600));
+  assert_eq!(
+    parse_rfc3339_to_unix_seconds("2024-01-15T10:30:00-05:00"),
+    Some(1705314600 + 5 * 3600)
+  );
 }
 
 #[test]
@@ -89,10 +93,30 @@ fn cutoff_for_an_enormous_age_does_not_overflow() {
 }
 
 #[test]
-fn version_with_no_known_publish_time_is_kept() {
+fn version_with_no_publish_times_from_registry_is_kept_but_reported_as_untimed() {
   let times = HashMap::new();
-  // any non-None cutoff
+  // No per-version timestamps at all: caller warns via untimed_hosts.
   assert!(!is_too_recent("1.0.0", &times, Some(0)));
+}
+
+#[test]
+fn version_with_no_publish_times_is_kept_when_age_gate_disabled() {
+  let times = HashMap::new();
+  assert!(!is_too_recent("1.0.0", &times, None));
+}
+
+#[test]
+fn version_missing_from_non_empty_publish_times_is_excluded() {
+  let mut times = HashMap::new();
+  times.insert("2.0.0".to_string(), "2020-01-01T00:00:00Z".to_string());
+  assert!(is_too_recent("1.0.0", &times, Some(0)));
+}
+
+#[test]
+fn unparseable_publish_time_is_excluded_when_age_gate_active() {
+  let mut times = HashMap::new();
+  times.insert("1.0.0".to_string(), "not-a-date".to_string());
+  assert!(is_too_recent("1.0.0", &times, Some(0)));
 }
 
 #[test]
@@ -129,10 +153,10 @@ fn filter_disabled_keeps_recent_versions() {
 }
 
 #[test]
-fn malformed_timestamp_keeps_version() {
+fn malformed_timestamp_is_excluded_when_age_gate_active() {
   let mut times = HashMap::new();
   times.insert("1.0.0".to_string(), "not-a-date".to_string());
-  assert!(!is_too_recent("1.0.0", &times, Some(0)));
+  assert!(is_too_recent("1.0.0", &times, Some(0)));
 }
 
 /// Hosts whose responses carry no publish times, so `minimumReleaseAge` cannot be applied to them
@@ -162,6 +186,8 @@ mod untimed_hosts {
   fn project(minimum_release_age: u64) -> TestBuilder {
     let versions = json!(["1.0.0", "1.0.1"]);
     TestBuilder::new()
+      .without_default_registry_times()
+      .without_default_registry_times()
       .with_config(json!({"minimumReleaseAge": minimum_release_age}))
       .with_package(json!({
         "name": "a",
@@ -198,6 +224,8 @@ mod untimed_hosts {
   #[tokio::test]
   async fn a_response_with_no_versions_has_nothing_to_enforce_so_its_host_is_not_recorded() {
     let builder = TestBuilder::new()
+      .without_default_registry_times()
+      .without_default_registry_times()
       .with_config(json!({"minimumReleaseAge": 60}))
       .with_package(json!({"name": "a", "version": "1.0.0", "dependencies": {"react": "^1.0.0"}}))
       .with_registry_updates(json!({"react": []}));
@@ -238,6 +266,7 @@ mod untimed_hosts {
   async fn an_alias_is_excluded_by_the_package_it_is_requested_as_and_not_by_its_own_name() {
     let alias_project = |excluded: &str| {
       TestBuilder::new()
+        .without_default_registry_times()
         .with_config(json!({"minimumReleaseAge": 60, "minimumReleaseAgeExclude": [excluded]}))
         .with_package(json!({"name": "a", "version": "1.0.0", "dependencies": {"alias": "npm:@jsr/real@^1.0.0"}}))
         .with_registry_updates(json!({"alias": ["1.0.0", "1.0.1"]}))

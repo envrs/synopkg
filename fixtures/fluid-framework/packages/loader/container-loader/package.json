@@ -1,17 +1,75 @@
 {
 	"name": "@fluidframework/container-loader",
-	"version": "2.91.0",
 	"description": "Fluid container loader",
-	"homepage": "https://fluidframework.com",
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/microsoft/FluidFramework.git",
-		"directory": "packages/loader/container-loader"
-	},
-	"license": "MIT",
+	"version": "2.91.0",
 	"author": "Microsoft and contributors",
-	"sideEffects": false,
-	"type": "module",
+	"c8": {
+		"all": true,
+		"cache-dir": "nyc/.cache",
+		"exclude": [
+			"src/test/**/*.*ts",
+			"dist/test/**/*.*js",
+			"lib/test/**/*.*js"
+		],
+		"exclude-after-remap": false,
+		"include": [
+			"src/**/*.*ts",
+			"dist/**/*.*js",
+			"lib/**/*.*js"
+		],
+		"report-dir": "nyc/report",
+		"reporter": [
+			"cobertura",
+			"html",
+			"text"
+		],
+		"temp-directory": "nyc/.nyc_output"
+	},
+	"dependencies": {
+		"@fluid-internal/client-utils": "workspace:~",
+		"@fluidframework/container-definitions": "workspace:~",
+		"@fluidframework/core-interfaces": "workspace:~",
+		"@fluidframework/core-utils": "workspace:~",
+		"@fluidframework/driver-definitions": "workspace:~",
+		"@fluidframework/driver-utils": "workspace:~",
+		"@fluidframework/telemetry-utils": "workspace:~",
+		"@types/events_pkg": "npm:@types/events@^3.0.0",
+		"@ungap/structured-clone": "^1.2.0",
+		"debug": "^4.3.4",
+		"double-ended-queue": "^2.1.0-0",
+		"events_pkg": "npm:events@^3.1.0",
+		"uuid": "^11.1.0"
+	},
+	"devDependencies": {
+		"@arethetypeswrong/cli": "^0.18.2",
+		"@biomejs/biome": "~2.4.5",
+		"@fluid-internal/client-utils": "workspace:~",
+		"@fluid-internal/mocha-test-setup": "workspace:~",
+		"@fluid-private/test-loader-utils": "workspace:~",
+		"@fluid-tools/build-cli": "^0.63.0",
+		"@fluidframework/build-common": "^2.0.3",
+		"@fluidframework/build-tools": "^0.63.0",
+		"@fluidframework/container-loader-previous": "npm:@fluidframework/container-loader@2.83.0",
+		"@fluidframework/eslint-config-fluid": "workspace:~",
+		"@microsoft/api-extractor": "7.52.11",
+		"@types/debug": "^4.1.5",
+		"@types/double-ended-queue": "^2.1.0",
+		"@types/mocha": "^10.0.10",
+		"@types/node": "~20.19.30",
+		"@types/sinon": "^17.0.3",
+		"@types/ungap__structured-clone": "^1.2.0",
+		"c8": "^10.1.3",
+		"concurrently": "^9.2.1",
+		"copyfiles": "^2.4.1",
+		"cross-env": "^10.1.0",
+		"eslint": "~9.39.1",
+		"jiti": "^2.6.1",
+		"mocha": "^11.7.5",
+		"mocha-multi-reporters": "^1.5.1",
+		"rimraf": "^6.1.3",
+		"sinon": "^18.0.1",
+		"typescript": "~5.4.5"
+	},
 	"exports": {
 		".": {
 			"import": {
@@ -104,8 +162,14 @@
 			}
 		}
 	},
+	"homepage": "https://fluidframework.com",
+	"license": "MIT",
 	"main": "lib/index.js",
-	"types": "lib/public.d.ts",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/microsoft/FluidFramework.git",
+		"directory": "packages/loader/container-loader"
+	},
 	"scripts": {
 		"api": "fluid-build . --task api",
 		"api-extractor:commonjs": "flub generate entrypoints --outFileLegacyBeta legacy --outFileLegacyAlpha legacyAlpha --outDir ./dist",
@@ -156,73 +220,9 @@
 		"typetests:gen": "flub generate typetests --dir . -v",
 		"typetests:prepare": "flub typetests --dir . --reset --previous --normalize"
 	},
-	"c8": {
-		"all": true,
-		"cache-dir": "nyc/.cache",
-		"exclude": [
-			"src/test/**/*.*ts",
-			"dist/test/**/*.*js",
-			"lib/test/**/*.*js"
-		],
-		"exclude-after-remap": false,
-		"include": [
-			"src/**/*.*ts",
-			"dist/**/*.*js",
-			"lib/**/*.*js"
-		],
-		"report-dir": "nyc/report",
-		"reporter": [
-			"cobertura",
-			"html",
-			"text"
-		],
-		"temp-directory": "nyc/.nyc_output"
-	},
-	"dependencies": {
-		"@fluid-internal/client-utils": "workspace:~",
-		"@fluidframework/container-definitions": "workspace:~",
-		"@fluidframework/core-interfaces": "workspace:~",
-		"@fluidframework/core-utils": "workspace:~",
-		"@fluidframework/driver-definitions": "workspace:~",
-		"@fluidframework/driver-utils": "workspace:~",
-		"@fluidframework/telemetry-utils": "workspace:~",
-		"@types/events_pkg": "npm:@types/events@^3.0.0",
-		"@ungap/structured-clone": "^1.2.0",
-		"debug": "^4.3.4",
-		"double-ended-queue": "^2.1.0-0",
-		"events_pkg": "npm:events@^3.1.0",
-		"uuid": "^11.1.0"
-	},
-	"devDependencies": {
-		"@arethetypeswrong/cli": "^0.18.2",
-		"@biomejs/biome": "~2.4.5",
-		"@fluid-internal/client-utils": "workspace:~",
-		"@fluid-internal/mocha-test-setup": "workspace:~",
-		"@fluid-private/test-loader-utils": "workspace:~",
-		"@fluid-tools/build-cli": "^0.63.0",
-		"@fluidframework/build-common": "^2.0.3",
-		"@fluidframework/build-tools": "^0.63.0",
-		"@fluidframework/container-loader-previous": "npm:@fluidframework/container-loader@2.83.0",
-		"@fluidframework/eslint-config-fluid": "workspace:~",
-		"@microsoft/api-extractor": "7.52.11",
-		"@types/debug": "^4.1.5",
-		"@types/double-ended-queue": "^2.1.0",
-		"@types/mocha": "^10.0.10",
-		"@types/node": "~20.19.30",
-		"@types/sinon": "^17.0.3",
-		"@types/ungap__structured-clone": "^1.2.0",
-		"c8": "^10.1.3",
-		"concurrently": "^9.2.1",
-		"copyfiles": "^2.4.1",
-		"cross-env": "^10.1.0",
-		"eslint": "~9.39.1",
-		"jiti": "^2.6.1",
-		"mocha": "^11.7.5",
-		"mocha-multi-reporters": "^1.5.1",
-		"rimraf": "^6.1.3",
-		"sinon": "^18.0.1",
-		"typescript": "~5.4.5"
-	},
+	"sideEffects": false,
+	"type": "module",
+	"types": "lib/public.d.ts",
 	"typeValidation": {
 		"broken": {},
 		"entrypoint": "legacy"

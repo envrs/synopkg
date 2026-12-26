@@ -25,17 +25,7 @@ pub enum PatternMatcher {
 impl PatternMatcher {
   /// Create a pattern matcher from a glob pattern string.
   ///
-  /// Examples:
-  /// - "react" → Exact("react")
-  /// - "@aws-sdk/**" → Prefix("@aws-sdk/")
-  /// - "**-loader" → Suffix("-loader")
-  /// - "**/zoo" → PathSuffix("zoo")
-  /// - "**/test/**" → Glob(...)
-  pub fn from_pattern(pattern: &str) -> Self {
-    Self::try_from_pattern(pattern).expect("invalid glob pattern")
-  }
-
-  /// Like `from_pattern`, but returns an error for an invalid glob instead of panicking.
+  /// Returns an error for an invalid glob instead of panicking.
   pub fn try_from_pattern(pattern: &str) -> Result<Self, globset::Error> {
     // Exact match (no wildcards)
     if !pattern.contains('*') && !pattern.contains('?') && !pattern.contains('[') {

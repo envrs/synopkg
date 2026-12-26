@@ -72,7 +72,7 @@ pub fn get_package_json_link(ctx: &Context, package_file_path: &Path) -> String 
 
 /// `get_package_json_link` for callers which cannot hold a `Context`
 pub fn package_json_link(without_ansi: bool, cwd: &Path, package_file_path: &Path) -> String {
-  let file_path = package_file_path.to_str().unwrap();
+  let file_path = package_file_path.to_string_lossy();
   let relative_file_path = get_relative_file_path(cwd, package_file_path);
   ui::util::link(without_ansi, format!("file:{file_path}"), relative_file_path)
 }
@@ -81,6 +81,6 @@ fn get_relative_file_path(cwd: &Path, file_path: &Path) -> String {
   file_path
     .strip_prefix(cwd)
     .ok()
-    .and_then(|path| path.to_str().map(|path_str| path_str.to_string()))
-    .expect("Failed to create relative file path")
+    .map(|path| path.to_string_lossy().to_string())
+    .unwrap_or_else(|| file_path.to_string_lossy().to_string())
 }

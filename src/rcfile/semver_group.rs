@@ -23,7 +23,8 @@ impl SemverGroup {
         /* label: */ "Local package versions must be exact".to_string(),
         /* include_packages: */ vec![],
         /* include_specifier_types: */ vec![],
-      ),
+      )
+      .expect("built-in semver group selector is valid"),
       range: None,
     }
   }
@@ -37,7 +38,8 @@ impl SemverGroup {
         /* label: */ "Default Semver Group".to_string(),
         /* include_packages: */ vec![],
         /* include_specifier_types: */ vec![],
-      ),
+      )
+      .expect("built-in semver group selector is valid"),
       range: None,
     }
   }
@@ -50,7 +52,7 @@ impl SemverGroup {
       /* label: */ group.label,
       /* include_packages: */ group.packages,
       /* include_specifier_types: */ group.specifier_types,
-    );
+    )?;
 
     if let Some(true) = group.is_disabled {
       Ok(SemverGroup { selector, range: None })

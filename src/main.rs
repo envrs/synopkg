@@ -13,7 +13,7 @@ use {
     tui::LiveTui,
   },
   clap::error::ErrorKind,
-  log::{debug, error},
+  log::debug,
   std::{process::exit, sync::Arc},
 };
 
@@ -90,6 +90,9 @@ async fn run(cli: Result<Cli, SynopkgError>) -> Result<(), SynopkgError> {
   let cli = cli?;
   // Before anything else, so lines logged while setting up are not lost
   logger::configure(&cli);
+  if let Some(notice) = crate::commands::deprecated::notice_for(cli.subcommand) {
+    return Err(crate::commands::deprecated::show(notice));
+  }
   let env = Env::from_process();
   let io = Arc::new(LiveDiskIo::new());
   let registry_client = registry_client(&cli, &env, &io);
@@ -124,9 +127,14 @@ fn exit_with(error: SynopkgError) {
     println!("{clap_err}");
     return;
   }
+  if matches!(error, SynopkgError::NoSubcommand) {
+    cli::print_help();
+    return;
+  }
   let msg = error.to_string();
   if !msg.is_empty() {
-    error!("{error}");
+    logger::ensure_error_visible();
+    log::error!("{error}");
   }
   exit(1);
 }

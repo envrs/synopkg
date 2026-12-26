@@ -1,17 +1,14 @@
 use {
-  super::registry_client::MockRegistryClient,
   crate::{
     cli::{Cli, ReporterKind, SortBy, Subcommand, UpdateTarget},
-    context::{Config, Context},
-    dependency::DependencyType,
+    context::Config,
     disk::{Disk, File, YamlFile, detect_formatting, empty_yaml_file, parse_yaml_file},
     rcfile::Rcfile,
-    registry::{client::RegistryClient, release_age::ReleaseAgePolicy, updates::RegistryUpdates},
     sources::Sources,
   },
   log::LevelFilter,
   serde_json::Value,
-  std::{env, path::PathBuf, sync::Arc},
+  std::{env, path::PathBuf},
 };
 
 pub fn cli() -> Cli {
@@ -114,27 +111,4 @@ pub fn disk_and_sources_from_mocks(values: Vec<serde_json::Value>) -> (Disk, Sou
   };
   let sources = Sources::from_disk(&disk, &all_paths);
   (disk, sources)
-}
-
-/// Create a Context and RegistryUpdates from mocked npm registry data
-pub async fn context_with_registry_updates(
-  config: Config,
-  disk: Disk,
-  sources: Sources,
-  mock_updates: serde_json::Value,
-  dep_types: Vec<DependencyType>,
-) -> (Context, RegistryUpdates) {
-  let client: Arc<dyn RegistryClient> = Arc::new(MockRegistryClient::from_json(mock_updates));
-  let ctx = Context::create(config, disk, sources, dep_types).unwrap();
-  let updates = RegistryUpdates::fetch(
-    &client,
-    &ctx.registry_config,
-    &ctx.version_groups,
-    &ctx.instances,
-    ctx.config.cli.filters.as_ref(),
-    ctx.config.rcfile.max_concurrent_requests,
-    &ReleaseAgePolicy::of_project(&ctx.config.rcfile, &ctx.disk, &ctx.registry_config).expect("release age policy is valid"),
-  )
-  .await;
-  (ctx, updates)
 }

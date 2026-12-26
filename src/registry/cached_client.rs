@@ -36,6 +36,27 @@ where
   }
 }
 
+fn stable_hash(bytes: &[u8]) -> u64 {
+  let mut h: u64 = 14695981039346656037;
+  for b in bytes {
+    h ^= *b as u64;
+    h = h.wrapping_mul(1099511628211);
+  }
+  h
+}
+
+fn cache_key(update_url: &UpdateUrl) -> String {
+  // Namespace by auth identity so differently-authenticated requests do not share entries.
+  let scope = match &update_url.auth {
+    Some(auth) => match auth.header_value() {
+      Ok(value) => format!("auth:{:016x}", stable_hash(value.as_bytes())),
+      Err(_) => "auth:invalid".to_string(),
+    },
+    None => "anon".to_string(),
+  };
+  format!("{} {}", update_url.url, scope)
+}
+
 #[async_trait::async_trait]
 impl<R, D> RegistryClient for CachedRegistryClient<R, D>
 where
@@ -43,12 +64,13 @@ where
   D: DiskIo + std::fmt::Debug + Send + Sync + 'static,
 {
   async fn fetch(&self, update_url: &UpdateUrl) -> Result<Arc<AllPackageVersions>, RegistryError> {
-    if let Some(hit) = self.cache.lookup(update_url.url.as_str()) {
+    let key = cache_key(update_url);
+    if let Some(hit) = self.cache.lookup(&key) {
       debug!("registry cache hit for {}", update_url.url);
       return Ok(hit);
     }
     let fresh = self.inner.fetch(update_url).await?;
-    self.cache.store(update_url.url.as_str(), Arc::clone(&fresh));
+    self.cache.store(&key, Arc::clone(&fresh));
     Ok(fresh)
   }
 }

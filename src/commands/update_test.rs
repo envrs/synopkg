@@ -255,6 +255,8 @@ async fn severity_on_version_group_does_not_affect_update_rows() {
 #[tokio::test]
 async fn missing_registry_times_yield_none_labels() {
   let (ctx, updates) = TestBuilder::new()
+    .without_default_registry_times()
+    .with_config(json!({"minimumReleaseAge": 0}))
     .with_packages(vec![json!({
       "name": "package-a",
       "version": "1.0.0",
@@ -2309,7 +2311,6 @@ mod untimed_host_lines {
   /// The bare token is a config warning, which the lines must follow
   const ACME_NPMRC: &str = "@acme:registry=https://acme.example:8443/npm/\n_authToken=bare-token-4c8e\n";
   const ACME_HOST: &str = "acme.example:8443";
-  const NPM_HOST: &str = "registry.npmjs.org";
 
   fn warning(host: &str) -> (Level, String) {
     (
@@ -2325,9 +2326,15 @@ mod untimed_host_lines {
     assert_eq!(render_untimed_hosts(&hosts), vec![warning("evil?[31m.example???")]);
   }
 
-  /// `react` is outdated when `react_versions` has a newer one, and `@acme/ui` comes from `ACME_HOST`
+  /// `react` is outdated when `react_versions` has a newer one, and `@acme/ui` comes from `ACME_HOST`.
+  /// `react` has publish times (so updates are not fail-closed); `@acme/ui` does not.
   fn project(react_versions: &[&str]) -> TestBuilder {
+    let mut react_times = std::collections::HashMap::new();
+    for v in react_versions {
+      react_times.insert(v.to_string(), "2020-01-01T00:00:00Z".to_string());
+    }
     TestBuilder::new()
+      .without_default_registry_times()
       .with_config(json!({"minimumReleaseAge": 60}))
       .with_package(json!({
         "name": "a",
@@ -2335,6 +2342,7 @@ mod untimed_host_lines {
         "dependencies": {"react": "^1.0.0", "@acme/ui": "^1.0.0"}
       }))
       .with_registry_updates(json!({"react": react_versions, "@acme/ui": ["1.0.0"]}))
+      .with_registry_times("react", react_times)
       .with_text_file(".npmrc", ACME_NPMRC)
   }
 
@@ -2371,8 +2379,9 @@ mod untimed_host_lines {
         Err(_) => "another error",
       };
       assert_eq!(outcome, expected, "{label}");
-      assert_eq!(log[1..3], [warning(ACME_HOST), warning(NPM_HOST)], "{label}: {log:?}");
-      assert_eq!(log.iter().filter(|(level, _)| *level == Level::Warn).count(), 3, "{label}: {log:?}");
+      // Only the untimed host is warned; react has publish times.
+      assert_eq!(log[1..2], [warning(ACME_HOST)], "{label}: {log:?}");
+      assert_eq!(log.iter().filter(|(level, _)| *level == Level::Warn).count(), 2, "{label}: {log:?}");
     }
   }
 
@@ -2381,7 +2390,7 @@ mod untimed_host_lines {
     let (result, log) = run(project(&["1.0.0"]), MockTui::select_all(), true, false).await;
 
     assert!(result.is_ok(), "{:?}", result.err());
-    assert!(log.contains(&warning(NPM_HOST)), "{log:?}");
+    assert!(log.contains(&warning(ACME_HOST)), "{log:?}");
   }
 }
 

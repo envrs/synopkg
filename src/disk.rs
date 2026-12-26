@@ -98,14 +98,41 @@ impl Disk {
   /// written stops every package.json write, as they may point at its
   /// catalogs.
   pub fn write_dirty<D: DiskIo>(&mut self, io: &D, indent: Option<&str>) -> Result<(), WriteErrors> {
-    let rendered =
-      render_dirty_yaml_files([self.pnpm_workspace.as_mut(), self.yarnrc.as_mut()]).map_err(|error| WriteErrors(vec![error]))?;
-    let yaml_errors = Self::write_dirty_yaml_files(rendered, io, indent);
-    if !yaml_errors.is_empty() {
-      return Err(WriteErrors(yaml_errors));
+    let mut errors = self.confined_write_errors();
+    if !errors.is_empty() {
+      return Err(WriteErrors(errors));
     }
-    let errors = Self::write_dirty_package_jsons(&mut self.package_json_files, io, indent);
+    let rendered =
+      render_dirty_yaml_files([self.pnpm_workspace.as_mut(), self.yarnrc.as_mut()], indent).map_err(|error| WriteErrors(vec![error]))?;
+    errors = Self::write_dirty_yaml_files(rendered, io, indent);
+    if !errors.is_empty() {
+      return Err(WriteErrors(errors));
+    }
+    errors = Self::write_dirty_package_jsons(&mut self.package_json_files, io, indent);
     if errors.is_empty() { Ok(()) } else { Err(WriteErrors(errors)) }
+  }
+
+  fn confined_write_errors(&self) -> Vec<WriteError> {
+    let mut errors = Vec::new();
+    let cwd = match self.cwd.canonicalize() {
+      Ok(cwd) => cwd,
+      Err(_) => return errors,
+    };
+    for file in self.package_json_files.iter().filter(|file| file.dirty) {
+      if let Some(error) = path_outside_workspace_error(&cwd, &file.filepath) {
+        errors.push(error);
+      }
+    }
+    for yaml in [self.pnpm_workspace.as_ref(), self.yarnrc.as_ref()]
+      .into_iter()
+      .flatten()
+      .filter(|yaml| yaml.dirty)
+    {
+      if let Some(error) = path_outside_workspace_error(&cwd, &yaml.filepath) {
+        errors.push(error);
+      }
+    }
+    errors
   }
 
   /// Write every dirty package.json and return the files which could not be
@@ -218,12 +245,33 @@ fn yarnrc_unreadable(error: DiskIoError) -> DiskIoError {
   }
 }
 
-fn render_dirty_yaml_files(yaml_files: [Option<&mut YamlFile>; 2]) -> Result<Vec<(&mut YamlFile, Vec<u8>)>, WriteError> {
+fn path_outside_workspace_error(cwd: &Path, path: &Path) -> Option<WriteError> {
+  let resolved = match path.canonicalize() {
+    Ok(resolved) => resolved,
+    Err(_) => return None,
+  };
+  if resolved.starts_with(cwd) {
+    return None;
+  }
+  Some(WriteError {
+    path: path.to_path_buf(),
+    error: DiskIoError::FileWrite(std::io::Error::new(
+      std::io::ErrorKind::PermissionDenied,
+      format!("Refusing to write outside workspace root: {}", resolved.display()),
+    )),
+  })
+}
+
+fn render_dirty_yaml_files<'a>(
+  yaml_files: [Option<&'a mut YamlFile>; 2],
+  indent: Option<&str>,
+) -> Result<Vec<(&'a mut YamlFile, Vec<u8>)>, WriteError> {
   yaml_files
     .into_iter()
     .flatten()
     .filter(|yaml| yaml.dirty)
     .map(|yaml| {
+      crate::disk::yaml::apply_indent_override(yaml, indent);
       render_yaml_bytes(yaml)
         .map_err(|error| WriteError {
           path: yaml.filepath.clone(),

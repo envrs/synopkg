@@ -2,126 +2,57 @@
 
 Rust CLI for synchronising npm dependency versions across JavaScript monorepos.
 
-## Mental Model
+## Mental model
 
 ```
-CLI → Read config + package.json files → Create Context
-                                              ↓
-                              Assign InstanceState to each dependency
-                                              ↓
-                              Command processes states → Exit 0 or 1
+CLI args -> load env/config/registry config -> discover sources/files
+        -> build Context (instances + version/semver/update groups)
+        -> inspect (assign InstanceState / formatting issues)
+        -> command reports/fixes/writes -> exit code
 ```
 
-Every dependency occurrence (e.g., React in package-a's dependencies) is an **Instance** tagged with a state describing whether it follows the rules.
+Each dependency occurrence is an **Instance** with a state describing whether it follows configured rules.
 
-## Three-Phase Pipeline
+## Pipeline (current)
 
-Every command follows this pattern:
+1. **Parse/prepare** — `src/cli.rs` parses args; `src/main.rs` selects runtime/client.
+2. **Build context** — `src/synopkg.rs` loads config (`rcfile`), registry config, source patterns, and builds `Context` (`src/context/*`).
+3. **Inspect** — `src/visit_packages.rs` assigns version/semver states; `src/visit_formatting.rs` checks package.json formatting/value rules.
+4. **Run command** — `src/commands/*` renders reports, applies fixes/updates, and writes through `Disk`.
 
-1. **Create** — Read config, find packages, collect dependencies as Instances
-2. **Inspect** — `visit_packages()` or `visit_formatting()` assigns states
-3. **Run** — Command iterates states, performs side effects, returns exit code
+## Key types / entry points
 
-## Critical Types
+| Purpose | Location |
+| --- | --- |
+| Process entry / dispatch | `src/main.rs`, `src/synopkg.rs` |
+| CLI definition/parsing | `src/cli.rs`, `src/cli/definition.rs`, `src/cli/subcommand.rs` |
+| Central project state | `src/context.rs`, `src/context/*.rs` |
+| Config loading/validation | `src/rcfile.rs`, `src/rcfile/from_disk.rs`, `src/rcfile/*` |
+| Source discovery / file IO | `src/source_patterns.rs`, `src/sources*.rs`, `src/disk.rs`, `src/disk/*` |
+| Instance model/state | `src/instance.rs`, `src/instance/*.rs`, `src/instance_state` (see `instance` module) |
+| Version policy logic | `src/version_group.rs`, `src/version_group/*.rs` |
+| Formatting/value-group logic | `src/visit_formatting.rs`, `src/visit_formatting/*.rs` |
+| Registry/update | `src/registry/*`, `src/commands/update/*` |
+| Commands | `src/commands/*.rs` |
 
-### Context (`src/context.rs`)
+## How to inspect variants/behavior
 
-Owns all project data. Created once, passed through pipeline, consumed by command.
-
-```rust
-pub struct Context {
-    pub config: Config,              // CLI args + config file
-    pub packages: Packages,          // All package.json files
-    pub instances: Vec<Rc<Instance>>, // Every dependency occurrence
-    pub version_groups: Vec<VersionGroup>, // Rules/policies
-}
-```
-
-### Instance (`src/instance.rs`)
-
-Single dependency occurrence with validation state.
-
-### InstanceState (`src/instance_state.rs`)
-
-```
-InstanceState
-├── Unknown              // Not yet inspected
-├── Valid(...)           // Passes rules
-├── Invalid
-│   ├── Fixable(...)     // Can auto-fix
-│   ├── Unfixable(...)   // Needs human decision
-│   └── Conflict(...)    // Conflicting rules
-└── Suspect(...)         // Misconfiguration
-```
-
-To see all variants:
+Prefer code search over static lists (variants evolve):
 
 ```bash
-ast-grep -p 'pub enum ValidInstance' src/
-ast-grep -p 'pub enum FixableInstance' src/
-ast-grep -p 'pub enum UnfixableInstance' src/
-ast-grep -p 'pub enum SuspectInstance' src/
+rg "pub enum ValidInstance|pub enum FixableInstance|pub enum UnfixableInstance|pub enum SuspectInstance" src/instance
+rg "pub enum VersionGroup" src/version_group.rs
+rg "pub fn run" src/commands
 ```
 
-### VersionGroup (`src/version_group.rs`)
+## Tests
 
-Versioning policies. To see variants:
+- Unit tests are colocated as `*_test.rs` / `#[cfg(test)]` modules near implementation.
+- Integration/CLI tests live under `tests/`.
+- Fixtures live under `fixtures/`.
 
-```bash
-ast-grep -p 'pub enum VersionGroupVariant' src/
-```
+## Working notes
 
-## Finding Files
-
-Use `find_path` or `ast-grep` to locate files. Key entry points:
-
-| Purpose          | File                           |
-| ---------------- | ------------------------------ |
-| Entry & dispatch | `src/main.rs`                  |
-| Central data     | `src/context.rs`               |
-| State assignment | `src/visit_packages.rs`        |
-| Validation logic | `src/visit_packages/*.rs`      |
-| Commands         | `src/commands/*.rs`            |
-| Tests            | `src/visit_packages/*_test.rs` |
-
-## Key Patterns
-
-### Command Structure
-
-```rust
-pub fn run(ctx: Context) -> i32 {
-    ctx.version_groups.iter().for_each(|group| {
-        group.get_sorted_dependencies(&ctx.config.cli.sort).for_each(|dependency| {
-            dependency.get_sorted_instances()
-                .filter(|instance| instance.is_invalid())
-                .for_each(|instance| { /* process */ });
-        });
-    });
-    if has_issues { 1 } else { 0 }
-}
-```
-
-### Visitor Choice
-
-- **visit_packages** — Dependency version validation (lint, fix, update, list, json)
-- **visit_formatting** — package.json structure (format)
-
-### Ownership
-
-- `Rc<Instance>` for single-threaded sharing
-- `Arc` only for cross-thread (RegistryClient)
-- Context flows through phases, commands consume it
-
-## Location String Format
-
-Instance IDs follow this pattern:
-
-```
-{dependency} in {location} of {package}
-```
-
-Examples:
-
-- `react in /dependencies of pkg-a`
-- `lodash in /devDependencies of pkg-b`
-- `pnpm in /packageManager of pkg-c`
+- Prefer small, evidence-based fixes; preserve CLI/config contracts unless a task requires change.
+- For config/registry behavior, check `src/rcfile/*` and `src/registry/config/*` together.
+- For update behavior, check `src/commands/update/*`, `src/registry/updates.rs`, and `src/version_group/registry_updates.rs`.

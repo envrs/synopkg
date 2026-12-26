@@ -76,11 +76,11 @@ fn instance_lines_show_the_specifier_and_where_it_was_found() {
 }
 
 #[test]
-fn an_instance_whose_state_was_never_assigned_has_no_line() {
+fn an_instance_whose_state_was_never_assigned_renders_a_visible_line() {
   let ctx = TestBuilder::new()
     .with_packages(vec![json!({ "name": "pkg-a", "version": "0.0.0" })])
     .build();
-  assert!(InstanceLine::new(&ctx, &ctx.instances[0]).is_none());
+  assert!(InstanceLine::new(&ctx, &ctx.instances[0]).is_some());
 }
 
 /// Every line `list` prints, made one at a time from nothing but the group,
@@ -195,7 +195,7 @@ fn an_instance_whose_state_was_never_assigned_has_no_reused_line_either() {
     .with_packages(vec![json!({ "name": "pkg-a", "version": "0.0.0" })])
     .build();
   ctx.disk.cwd = PathBuf::from("/");
-  assert!(InstanceLines::new(&ctx).line(&ctx.instances[0]).is_none());
+  assert!(InstanceLines::new(&ctx).line(&ctx.instances[0]).is_some());
 }
 
 fn rendered_line_after_setting_key(key: &str, config: serde_json::Value) -> String {

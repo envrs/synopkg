@@ -52,6 +52,8 @@ pub enum UnsupportedConfigError {
   DeprecatedProperty { property: String, hint: String },
   #[error("dependencyType '{name}' does not match any built-in or custom types")]
   InvalidDependencyType { name: String },
+  #[error("maxConcurrentRequests must be at least 1")]
+  InvalidMaxConcurrentRequests,
   #[error("Invalid semver group: must have isDisabled, isIgnored, or range")]
   InvalidSemverGroup,
   #[error("Invalid update group: must have isIgnored or target")]
@@ -71,8 +73,14 @@ pub enum UnsupportedConfigError {
     "customTypes.{name}.strategy: '{value}' is not a recognised strategy.\nUse 'name@version', 'name~version', 'version' or 'versionsByName'."
   )]
   InvalidStrategy { name: String, value: String },
+  #[error("customTypes.{name} collides with a built-in dependency type name")]
+  CustomTypeNameCollision { name: String },
   #[error("customTypes.{name}.namePath is required when strategy is 'name~version'.")]
   MissingNamePath { name: String },
+  #[error("Invalid glob pattern '{pattern}': {error}")]
+  InvalidGlobPattern { pattern: String, error: String },
+  #[error("indent must contain only spaces or tabs and be at most 16 characters")]
+  InvalidIndent,
   #[error("Config property '{path}' is not recognised")]
   UnrecognisedProperty { path: String },
   #[error("Config property '{path}' is not supported by value groups\n{hint}")]
@@ -104,6 +112,8 @@ pub enum SynopkgError {
   #[error("No subcommand specified")]
   NoSubcommand,
   #[error(transparent)]
+  UnsupportedConfig(#[from] UnsupportedConfigError),
+  #[error(transparent)]
   RcfileError(RcfileError),
   #[error(transparent)]
   RegistryConfigError(LoadError),
@@ -115,4 +125,6 @@ pub enum SynopkgError {
   BunDualCatalogPath,
   #[error("{0} defines the default catalog twice, as `catalog` and `catalogs.default`; use one or the other")]
   DefaultCatalogDefinedTwice(&'static str),
+  #[error("Failed to determine current working directory: {0}")]
+  InvalidCwd(String),
 }

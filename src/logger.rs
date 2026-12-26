@@ -48,6 +48,14 @@ const DEFAULT_LEVELS: u8 = ERROR_BIT | WARN_BIT | INFO_BIT;
 
 static LOG_LEVELS: AtomicU8 = AtomicU8::new(DEFAULT_LEVELS);
 
+/// Ensure fatal errors are visible even when `--log-levels off` is selected.
+pub fn ensure_error_visible() {
+  let mask = LOG_LEVELS.load(Ordering::Relaxed);
+  if mask == 0 {
+    LOG_LEVELS.store(ERROR_BIT, Ordering::Relaxed);
+  }
+}
+
 fn level_filter_to_bit(level: &LevelFilter) -> u8 {
   match level {
     LevelFilter::Error => ERROR_BIT,
@@ -115,8 +123,12 @@ fn format_line(record: &log::Record) -> Option<String> {
   let mask = LOG_LEVELS.load(Ordering::Relaxed);
   let level = record.level();
   if record.target() == worker_lines::TARGET {
-    // Lines from other threads, already formatted
-    Some(record.args().to_string())
+    // Lines from other threads, already formatted. Respect the log-level mask.
+    if mask & (ERROR_BIT | DEBUG_BIT | TRACE_BIT) != 0 {
+      Some(record.args().to_string())
+    } else {
+      None
+    }
   } else if level == Level::Error && mask & ERROR_BIT != 0 {
     Some(format!("✗ {}", record.args()).red().to_string())
   } else if level == Level::Warn && mask & WARN_BIT != 0 {

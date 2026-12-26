@@ -1,0 +1,14 @@
+[book]
+title = "Synopkg Documentation"
+authors = ["KhulnaSoft, Ltd"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/envrs/synopkg"
+edit-url-template = "https://github.com/envrs/synopkg/edit/main/docs/{path}"

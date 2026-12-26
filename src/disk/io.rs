@@ -124,14 +124,12 @@ impl DiskIo for LiveDiskIo {
   }
 
   fn write_bytes(&self, filepath: &Path, bytes: &[u8]) -> Result<(), DiskIoError> {
-    ensure_parent_dir(filepath)?;
-    fs::write(filepath, bytes).map_err(DiskIoError::FileWrite)
+    atomic_write(filepath, bytes)
   }
 
   fn write_json_file<V: serde::ser::Serialize>(&self, file: &File<V>) -> Result<(), DiskIoError> {
     let pretty_bytes = get_pretty_json_bytes(file)?;
-    ensure_parent_dir(&file.filepath)?;
-    fs::write(&file.filepath, &pretty_bytes).map_err(DiskIoError::FileWrite)
+    atomic_write(&file.filepath, &pretty_bytes)
   }
 
   fn find_package_jsons(&self, root: &Path, patterns: &[String]) -> Vec<PathBuf> {
@@ -149,4 +147,65 @@ pub(super) fn ensure_parent_dir(filepath: &Path) -> Result<(), DiskIoError> {
     return Ok(());
   }
   fs::create_dir_all(parent).map_err(DiskIoError::FileWrite)
+}
+
+fn atomic_write(filepath: &Path, bytes: &[u8]) -> Result<(), DiskIoError> {
+  ensure_parent_dir(filepath)?;
+
+  // Preserve existing behavior for symlinks (write through the link).
+  if fs::symlink_metadata(filepath).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+    return fs::write(filepath, bytes).map_err(DiskIoError::FileWrite);
+  }
+
+  // Preserve existing permission-denied behavior for read-only targets.
+  if filepath.exists() {
+    fs::OpenOptions::new().write(true).open(filepath).map_err(DiskIoError::FileWrite)?;
+  }
+
+  let parent = filepath
+    .parent()
+    .filter(|p| !p.as_os_str().is_empty())
+    .unwrap_or_else(|| Path::new("."));
+  let file_name = filepath.file_name().and_then(|name| name.to_str()).unwrap_or("file");
+  let tmp_path = parent.join(format!(
+    ".{file_name}.tmp-{}-{}",
+    std::process::id(),
+    std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap_or_default()
+      .as_nanos()
+  ));
+
+  fs::write(&tmp_path, bytes).map_err(|err| {
+    let _ = fs::remove_file(&tmp_path);
+    DiskIoError::FileWrite(err)
+  })?;
+
+  // Best-effort preserve existing permissions.
+  if let Ok(meta) = fs::metadata(filepath) {
+    let _ = fs::set_permissions(&tmp_path, meta.permissions());
+  }
+
+  match fs::rename(&tmp_path, filepath) {
+    Ok(()) => Ok(()),
+    Err(rename_err) => {
+      // Windows cannot rename over an existing file.
+      if filepath.exists() {
+        fs::remove_file(filepath).map_err(|err| {
+          let _ = fs::remove_file(&tmp_path);
+          DiskIoError::FileWrite(err)
+        })?;
+        match fs::rename(&tmp_path, filepath) {
+          Ok(()) => Ok(()),
+          Err(err) => {
+            let _ = fs::remove_file(&tmp_path);
+            Err(DiskIoError::FileWrite(err))
+          }
+        }
+      } else {
+        let _ = fs::remove_file(&tmp_path);
+        Err(DiskIoError::FileWrite(rename_err))
+      }
+    }
+  }
 }

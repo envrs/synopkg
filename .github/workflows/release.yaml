@@ -47,8 +47,8 @@ jobs:
       - name: Publish rust binary package to npm
         shell: bash
         run: |
-          just --dotenv-filename .env.${{ matrix.build.NAME }} create-npm-binary-package
-          just --dotenv-filename .env.${{ matrix.build.NAME }} publish-npm-binary-package
+          just --dotenv-filename env/${{ matrix.build.NAME }}.env create-npm-binary-package
+          just --dotenv-filename env/${{ matrix.build.NAME }}.env publish-npm-binary-package
       - name: Upload artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -78,5 +78,5 @@ jobs:
         run: |
           corepack enable
           pnpm install --frozen-lockfile --filter synopkg --ignore-scripts
-          just --dotenv-filename .env.linux-x64-glibc create-npm-root-package
-          just --dotenv-filename .env.linux-x64-glibc publish-npm-root-package
+          just --dotenv-filename env/linux-x64-glibc.env create-npm-root-package
+          just --dotenv-filename env/linux-x64-glibc.env publish-npm-root-package

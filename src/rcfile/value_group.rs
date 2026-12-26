@@ -47,7 +47,7 @@ impl ValueGroup {
       /* label: */ group.label,
       /* packages: */ group.packages,
       /* specifier_types: */ vec![],
-    );
+    )?;
     let values = group
       .values
       .into_iter()

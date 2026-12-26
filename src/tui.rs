@@ -106,24 +106,7 @@ impl Default for LiveTui {
 
 impl Tui for LiveTui {
   fn readiness(&self, row_count: usize) -> TuiReadiness {
-    if row_count == 0 {
-      return TuiReadiness::Empty;
-    }
-    if !stdout().is_terminal() {
-      return TuiReadiness::NotTty;
-    }
-    let Some((cols, rows)) = terminal::size().ok() else {
-      return TuiReadiness::CannotMeasure;
-    };
-    if rows < MIN_TERMINAL_HEIGHT || cols < MIN_TERMINAL_WIDTH {
-      return TuiReadiness::TooSmall {
-        cols,
-        rows,
-        min_cols: MIN_TERMINAL_WIDTH,
-        min_rows: MIN_TERMINAL_HEIGHT,
-      };
-    }
-    TuiReadiness::Ready { cols, rows }
+    check_readiness(row_count, stdout().is_terminal(), || terminal::size().ok())
   }
 
   fn pick(&self, rows: &[UpdateRow], cols: u16, rows_term: u16) -> Option<Vec<usize>> {
@@ -167,18 +150,46 @@ impl<'a> PickerState<'a> {
   }
 }
 
+fn check_readiness(row_count: usize, is_tty: bool, measure: impl FnOnce() -> Option<(u16, u16)>) -> TuiReadiness {
+  if row_count == 0 {
+    return TuiReadiness::Empty;
+  }
+  if !is_tty {
+    return TuiReadiness::NotTty;
+  }
+  let Some((cols, rows)) = measure() else {
+    return TuiReadiness::CannotMeasure;
+  };
+  if rows < MIN_TERMINAL_HEIGHT || cols < MIN_TERMINAL_WIDTH {
+    return TuiReadiness::TooSmall {
+      cols,
+      rows,
+      min_cols: MIN_TERMINAL_WIDTH,
+      min_rows: MIN_TERMINAL_HEIGHT,
+    };
+  }
+  TuiReadiness::Ready { cols, rows }
+}
+
 fn run_picker(rows: &[UpdateRow], terminal_width: u16, terminal_height: u16) -> std::io::Result<Option<Vec<usize>>> {
   let mut state = PickerState::new(rows, terminal_width, terminal_height);
   let _guard = TermGuard::enter()?;
+  run_picker_loop(&mut state, stdout(), event::read)
+}
 
+fn run_picker_loop(
+  state: &mut PickerState,
+  mut out: impl Write,
+  mut read_event: impl FnMut() -> std::io::Result<Event>,
+) -> std::io::Result<Option<Vec<usize>>> {
   loop {
-    redraw(&mut state)?;
-    match event::read()? {
+    redraw(state, &mut out)?;
+    match read_event()? {
       Event::Key(KeyEvent { code, modifiers, kind, .. }) => {
         if kind != KeyEventKind::Press {
           continue;
         }
-        match handle_key(&mut state, code, modifiers) {
+        match handle_key(state, code, modifiers) {
           KeyOutcome::Continue => {}
           KeyOutcome::Cancel => return Ok(None),
           KeyOutcome::Confirm => {
@@ -269,8 +280,7 @@ fn clamp_after_resize(viewport_top: usize, total_lines: usize, visible: usize) -
   viewport_top.min(max_top)
 }
 
-fn redraw(state: &mut PickerState) -> std::io::Result<()> {
-  let mut out = stdout();
+fn redraw(state: &mut PickerState, out: &mut impl Write) -> std::io::Result<()> {
   let visible = state.visible_content_rows();
   let lines = update_row::render_lines(
     state.rows,

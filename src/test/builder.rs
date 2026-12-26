@@ -30,7 +30,7 @@ use {
     test::{
       mock_disk::MockDiskIo,
       mock_tui::MockTui,
-      registry_client::{MockFailure, RequestLog},
+      registry_client::{MockFailure, MockRegistryClient, RequestLog},
     },
     visit_formatting::visit_formatting,
     visit_packages::visit_packages,
@@ -76,6 +76,7 @@ pub struct TestBuilder {
   unreadable_files: Vec<PathBuf>,
   unwritable_files: Vec<PathBuf>,
   cli_flags: Vec<String>,
+  no_default_registry_times: bool,
 }
 
 /// What `TestBuilder::run_command` leaves behind: the outcome of the
@@ -118,6 +119,7 @@ impl TestBuilder {
       unreadable_files: vec![],
       unwritable_files: vec![],
       cli_flags: vec![],
+      no_default_registry_times: false,
     }
   }
 
@@ -279,6 +281,12 @@ impl TestBuilder {
   /// through `RegistryUpdates::times_by_internal_name`.
   pub fn with_registry_times(mut self, internal_name: &str, times: HashMap<String, String>) -> Self {
     self.registry_times.insert(internal_name.to_string(), times);
+    self
+  }
+
+  /// Do not auto-generate publish timestamps for registry versions.
+  pub fn without_default_registry_times(mut self) -> Self {
+    self.no_default_registry_times = true;
     self
   }
 
@@ -505,7 +513,16 @@ impl TestBuilder {
     args.extend(self.cli_flags.iter().cloned());
 
     let mut mock = if let Some(ref updates) = self.registry_updates {
-      MockRegistryClient::from_json(updates.clone())
+      let mut mock = MockRegistryClient::from_json(updates.clone());
+      if !self.no_default_registry_times {
+        for (name, versions) in mock.package_data.clone() {
+          if !self.registry_times.contains_key(&name) {
+            let times = versions.iter().map(|v| (v.clone(), "2020-01-01T00:00:00Z".to_string())).collect();
+            mock = mock.with_times(&name, times);
+          }
+        }
+      }
+      mock
     } else {
       MockRegistryClient::from_json(json!({}))
     }
@@ -568,7 +585,34 @@ impl TestBuilder {
     }
 
     if let Some(mock_updates) = self.registry_updates {
-      let (ctx, updates) = mock::context_with_registry_updates(config, disk, sources, mock_updates, dep_types).await;
+      let mut mock = MockRegistryClient::from_json(mock_updates);
+      if !self.no_default_registry_times {
+        for (name, versions) in mock.package_data.clone() {
+          if !self.registry_times.contains_key(&name) {
+            let times = versions.iter().map(|v| (v.clone(), "2020-01-01T00:00:00Z".to_string())).collect();
+            mock = mock.with_times(&name, times);
+          }
+        }
+      }
+      for (name, times) in &self.registry_times {
+        mock = mock.with_times(name, times.clone());
+      }
+      for (name, failure) in &self.registry_failures {
+        mock = mock.with_failure(name, *failure);
+      }
+      let client: std::sync::Arc<dyn crate::registry::client::RegistryClient> = std::sync::Arc::new(mock);
+      let ctx = Context::create(config, disk, sources, dep_types).unwrap();
+      let updates = RegistryUpdates::fetch(
+        &client,
+        &ctx.registry_config,
+        &ctx.version_groups,
+        &ctx.instances,
+        ctx.config.cli.filters.as_ref(),
+        ctx.config.rcfile.max_concurrent_requests,
+        &crate::registry::release_age::ReleaseAgePolicy::of_project(&ctx.config.rcfile, &ctx.disk, &ctx.registry_config)
+          .expect("release age policy is valid"),
+      )
+      .await;
       visit_packages(ctx, &Some(updates))
     } else {
       let ctx = Context::create(config, disk, sources, dep_types).unwrap();

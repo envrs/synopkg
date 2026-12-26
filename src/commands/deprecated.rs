@@ -76,6 +76,11 @@ pub const SET_SEMVER_RANGES: Notice = Notice {
 /// Print the notice for a command which v14 does not have. Always an error:
 /// the command did not do what was asked of it.
 pub fn run(_ctx: Context, notice: &Notice) -> Result<Context, SynopkgError> {
+  Err(show(notice))
+}
+
+/// Print the deprecation notice and return the command error.
+pub fn show(notice: &Notice) -> SynopkgError {
   eprintln!("{}", "Deprecated in synopkg v14".red().bold());
   eprintln!();
   eprintln!("{}", notice.title.yellow().bold());
@@ -94,7 +99,19 @@ pub fn run(_ctx: Context, notice: &Notice) -> Result<Context, SynopkgError> {
   eprintln!();
   eprintln!("{}", notice.url.blue().underline());
   eprintln!();
-  Err(SynopkgError::DeprecatedCommand)
+  SynopkgError::DeprecatedCommand
+}
+
+/// The deprecation notice for a removed command, if any.
+pub fn notice_for(subcommand: crate::cli::Subcommand) -> Option<&'static Notice> {
+  match subcommand {
+    crate::cli::Subcommand::FixMismatches => Some(&FIX_MISMATCHES),
+    crate::cli::Subcommand::LintSemverRanges => Some(&LINT_SEMVER_RANGES),
+    crate::cli::Subcommand::ListMismatches => Some(&LIST_MISMATCHES),
+    crate::cli::Subcommand::Prompt => Some(&PROMPT),
+    crate::cli::Subcommand::SetSemverRanges => Some(&SET_SEMVER_RANGES),
+    _ => None,
+  }
 }
 
 impl Replacement {

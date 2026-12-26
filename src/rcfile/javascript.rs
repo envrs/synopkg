@@ -1,4 +1,4 @@
-use {serde::Deserialize, std::path::Path};
+use serde::Deserialize;
 
 #[cfg(test)]
 #[path = "javascript_test.rs"]
@@ -19,62 +19,62 @@ pub enum JsResult {
   },
 }
 
-pub fn get_javascript_contents(file_path: &Path) -> String {
-  let escaped_file_path = file_path.to_string_lossy().replace('\\', "\\\\").replace('\'', "\\'");
-  format!(
-    r#"
-    import(require('node:url').pathToFileURL('{escaped_file_path}').href)
+/// Static Node.js loader script. The config file path is passed as the last
+/// argv argument to avoid string interpolation/injection.
+pub fn get_javascript_contents() -> &'static str {
+  r#"
+    const filePath = process.argv.at(-1);
+    import(require('node:url').pathToFileURL(filePath).href)
       .then(findConfig)
-      .then((value) => {{
-        if (isNonEmptyObject(value)) {{
-          console.log(JSON.stringify({{
+      .then((value) => {
+        if (isPlainObject(value)) {
+          console.log(JSON.stringify({
             _tag: 'Ok',
             value: JSON.stringify(value),
             source: 'import',
-          }}));
-        }} else {{
-          tryRequire('Config expected at default export');
-        }}
-      }})
-      .catch((err) => {{
-        tryRequire(err.stack || err.message || 'Unknown error in import()');
-      }});
+          }));
+        } else {
+          tryRequire('Config expected at default export', filePath);
+        }
+      })
+      .catch((err) => {
+        tryRequire(err.stack || err.message || 'Unknown error in import()', filePath);
+      });
 
-    function tryRequire(importError) {{
+    function tryRequire(importError, filePath) {
       Promise.resolve(null)
-        .then(() => require('{escaped_file_path}'))
+        .then(() => require(filePath))
         .then(findConfig)
-        .then((value) => {{
-          if (isNonEmptyObject(value)) {{
-            console.log(JSON.stringify({{
+        .then((value) => {
+          if (isPlainObject(value)) {
+            console.log(JSON.stringify({
               _tag: 'Ok',
               value: JSON.stringify(value),
               source: 'require',
-            }}));
-          }} else {{
-            console.log(JSON.stringify({{
+            }));
+          } else {
+            console.log(JSON.stringify({
               _tag: 'Err',
               importError,
               requireError: 'Config expected at module.exports',
-            }}));
-          }}
-        }})
-        .catch((err) => {{
-          console.log(JSON.stringify({{
+            }));
+          }
+        })
+        .catch((err) => {
+          console.log(JSON.stringify({
             _tag: 'Err',
             importError,
             requireError: err.stack || err.message || 'Unknown require error'
-          }}));
-        }});
-    }};
+          }));
+        });
+    };
 
-    function isNonEmptyObject(value) {{
-      return value && typeof value === 'object' && value.constructor === Object && Object.keys(value).length > 0;
-    }}
+    function isPlainObject(value) {
+      return value != null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+    }
 
-    function findConfig(mod) {{
-      return mod.default && mod.default.default ? mod.default.default : mod.default;
-    }}
+    function findConfig(mod) {
+      return mod && mod.default && mod.default.default ? mod.default.default : (mod ? mod.default : mod);
+    }
     "#
-  )
 }

@@ -45,7 +45,7 @@ impl Workspace {
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let cache = format!(
-      r#"{{ "entries": {{ "https://registry.npmjs.org/react": {{ "cached_at": {now}, "data": {{ "name": "react", "versions": ["99.0.0"] }} }} }} }}"#
+      r#"{{ "entries": {{ "https://registry.npmjs.org/react anon": {{ "cached_at": {now}, "data": {{ "name": "react", "versions": ["99.0.0"] }} }} }} }}"#
     );
     fs::write(root.join("synopkg").join("cache.json"), cache).expect("write cache.json");
     Self(root)

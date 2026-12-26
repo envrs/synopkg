@@ -16,10 +16,10 @@ pub fn print(ctx: &Context, instance: &Instance) {
   match InstanceLine::new(ctx, instance) {
     Some(line) => info_line!("{}", line.render()),
     None => {
-      let line = InstanceLine::of_kind(ctx, instance, Kind::Valid);
+      let line = InstanceLine::of_kind(ctx, instance, Kind::Unfixable);
       let location = line.location(&file_link(line.without_ansi, line.disk, line.source));
       error!("Instance '{location}' has an unknown state, this is a bug in synopkg");
-      unreachable!("Unknown Instance State");
+      info_line!("{}", line.render());
     }
   }
 }
@@ -94,7 +94,7 @@ impl<'a> InstanceLine<'a> {
         Some(Severity::Fix) => Kind::Fixable,
         _ => Kind::Suspect,
       },
-      InstanceState::Unknown => return None,
+      InstanceState::Unknown => Kind::Unfixable,
     };
     Some(Self::of_kind(ctx, instance, kind))
   }

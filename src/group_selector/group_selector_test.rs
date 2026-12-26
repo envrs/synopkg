@@ -44,6 +44,7 @@ fn selector(deps: Vec<&str>) -> GroupSelector {
     vec![],
     vec![],
   )
+  .unwrap()
 }
 
 const PKG_NAME: &str = "owner-pkg";
@@ -142,7 +143,8 @@ fn a_prepared_selector_decides_exactly_as_direct_matching_does() {
             "test".to_string(),
             strings(package_filter),
             strings(specifier_types),
-          );
+          )
+          .unwrap();
           let prepared = selector.prepare(&names, &packages);
           for (name_position, (name, key)) in names_and_keys.iter().enumerate() {
             for (package_position, package) in packages.iter().enumerate() {
@@ -258,9 +260,9 @@ fn a_scoped_override_is_excluded_by_its_key_and_not_by_its_name() {
 
 #[test]
 fn a_scoped_override_is_not_selected_by_a_group_with_no_dependencies() {
-  let by_dependency_type = GroupSelector::new(vec![], vec!["prod".to_string()], "test".to_string(), vec![], vec![]);
-  let by_package = GroupSelector::new(vec![], vec![], "test".to_string(), vec![PKG_NAME.to_string()], vec![]);
-  let by_specifier_type = GroupSelector::new(vec![], vec![], "test".to_string(), vec![], vec!["exact".to_string()]);
+  let by_dependency_type = GroupSelector::new(vec![], vec!["prod".to_string()], "test".to_string(), vec![], vec![]).unwrap();
+  let by_package = GroupSelector::new(vec![], vec![], "test".to_string(), vec![PKG_NAME.to_string()], vec![]).unwrap();
+  let by_specifier_type = GroupSelector::new(vec![], vec![], "test".to_string(), vec![], vec!["exact".to_string()]).unwrap();
   for group in [by_dependency_type, by_package, by_specifier_type] {
     assert!(!group.can_add(&scoped_descriptor("bar", "foo@1>bar"), PKG_NAME));
   }
@@ -285,14 +287,14 @@ fn specifier_types_select_instances_by_how_their_version_is_written() {
     specifier: Specifier::new("^1.0.0"),
     ..descriptor("foo", false)
   };
-  let s = GroupSelector::new(vec![], vec![], "test".to_string(), vec![], strings(&["exact"]));
+  let s = GroupSelector::new(vec![], vec![], "test".to_string(), vec![], strings(&["exact"])).unwrap();
   assert!(s.can_add(&exact, PKG_NAME));
   assert!(!s.can_add(&range, PKG_NAME));
 }
 
 #[test]
 fn a_negated_package_pattern_excludes_only_that_package() {
-  let s = GroupSelector::new(vec![], vec![], "test".to_string(), strings(&["!docs"]), vec![]);
+  let s = GroupSelector::new(vec![], vec![], "test".to_string(), strings(&["!docs"]), vec![]).unwrap();
   assert!(!s.can_add(&descriptor("foo", false), "docs"));
   assert!(s.can_add(&descriptor("foo", false), PKG_NAME));
 }
@@ -300,11 +302,18 @@ fn a_negated_package_pattern_excludes_only_that_package() {
 #[test]
 fn dependency_types_must_name_a_known_dependency_type() {
   let known = [make_dep_type()];
-  let valid = GroupSelector::new(vec![], strings(&["prod", "!prod"]), "test".to_string(), vec![], vec![]);
+  let valid = GroupSelector::new(vec![], strings(&["prod", "!prod"]), "test".to_string(), vec![], vec![]).unwrap();
   assert!(valid.validate_dependency_types(&known).is_ok());
-  let invalid = GroupSelector::new(vec![], strings(&["!nonexistent"]), "test".to_string(), vec![], vec![]);
+  let invalid = GroupSelector::new(vec![], strings(&["!nonexistent"]), "test".to_string(), vec![], vec![]).unwrap();
   assert!(matches!(
     invalid.validate_dependency_types(&known),
     Err(UnsupportedConfigError::InvalidDependencyType { name }) if name == "nonexistent"
   ));
+}
+
+#[test]
+fn invalid_glob_pattern_returns_error_instead_of_panicking() {
+  let err = GroupSelector::new(vec!["[".to_string()], vec![], "test".to_string(), vec![], vec![]).unwrap_err();
+  let msg = format!("{err}");
+  assert!(msg.contains("Invalid glob pattern"));
 }

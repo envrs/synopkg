@@ -115,18 +115,25 @@ impl Cache {
       }
     };
     match io.write_bytes(&self.filepath, &bytes) {
-      Ok(()) => debug!("registry cache saved to {}", self.filepath.display()),
+      Ok(()) => {
+        #[cfg(unix)]
+        {
+          use std::os::unix::fs::PermissionsExt;
+          let _ = std::fs::set_permissions(&self.filepath, std::fs::Permissions::from_mode(0o600));
+        }
+        debug!("registry cache saved to {}", self.filepath.display());
+      }
       Err(err) => debug!("registry cache write failed at {}: {err}", self.filepath.display()),
     }
   }
 
   /// Return a cached response for `url` when present and not expired.
-  /// Expired entries are evicted.
+  /// Expired or future-dated entries are evicted.
   pub fn lookup(&self, url: &str) -> Option<Arc<AllPackageVersions>> {
     let now = unix_now();
     let mut state = self.state.lock().ok()?;
     let entry = state.entries.get(url)?;
-    if now.saturating_sub(entry.cached_at) < CACHE_TTL_SECS {
+    if entry.cached_at <= now && now.saturating_sub(entry.cached_at) < CACHE_TTL_SECS {
       return Some(Arc::clone(&entry.data));
     }
     state.entries.remove(url);

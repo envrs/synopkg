@@ -1,4 +1,4 @@
-name: Benchmark v14
+name: Benchmark v16
 
 on:
   pull_request:

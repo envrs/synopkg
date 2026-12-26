@@ -237,3 +237,16 @@ fn various_basic_semver_formats() {
     }
   }
 }
+
+#[test]
+fn star_and_x_suffixes_are_not_parsed_as_latest() {
+  assert!(matches!(Specifier::new("*foo").as_ref(), Specifier::Unsupported(_)));
+  assert!(matches!(Specifier::new("x1").as_ref(), Specifier::Unsupported(_)));
+}
+
+#[test]
+fn exact_versions_accept_prerelease_and_build_metadata() {
+  assert!(matches!(Specifier::new("1.2.3-RC.1").as_ref(), Specifier::Exact(_)));
+  assert!(matches!(Specifier::new("1.2.3+build").as_ref(), Specifier::Exact(_)));
+  assert!(matches!(Specifier::new("1.2.3-rc.1+build").as_ref(), Specifier::Exact(_)));
+}

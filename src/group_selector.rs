@@ -69,7 +69,7 @@ impl GroupSelector {
     label: String,
     packages: Vec<String>,
     specifier_types: Vec<String>,
-  ) -> GroupSelector {
+  ) -> Result<GroupSelector, UnsupportedConfigError> {
     let (match_local, exclude_local, filtered_dependencies) =
       dependencies
         .into_iter()
@@ -82,16 +82,16 @@ impl GroupSelector {
           (ml, el, deps)
         });
 
-    let include_dependencies = create_patterns(true, &filtered_dependencies);
-    let exclude_dependencies = create_patterns(false, &filtered_dependencies);
+    let include_dependencies = create_patterns(true, &filtered_dependencies)?;
+    let exclude_dependencies = create_patterns(false, &filtered_dependencies)?;
     let include_dependency_types = create_identifiers(true, &dependency_types);
     let exclude_dependency_types = create_identifiers(false, &dependency_types);
-    let include_packages = create_patterns(true, &packages);
-    let exclude_packages = create_patterns(false, &packages);
+    let include_packages = create_patterns(true, &packages)?;
+    let exclude_packages = create_patterns(false, &packages)?;
     let include_specifier_types = create_identifiers(true, &specifier_types);
     let exclude_specifier_types = create_identifiers(false, &specifier_types);
 
-    GroupSelector {
+    Ok(GroupSelector {
       has_dependency_type_filters: !include_dependency_types.is_empty() || !exclude_dependency_types.is_empty(),
       has_specifier_type_filters: !include_specifier_types.is_empty() || !exclude_specifier_types.is_empty(),
       has_dependency_filters: !include_dependencies.is_empty() || !exclude_dependencies.is_empty() || match_local || exclude_local,
@@ -109,7 +109,7 @@ impl GroupSelector {
       exclude_packages,
       include_specifier_types,
       exclude_specifier_types,
-    }
+    })
   }
 
   /// Default groups and the CLI filters take scoped overrides without a key match
@@ -342,13 +342,17 @@ impl<'a> Candidate<'a> {
   }
 }
 
-fn create_patterns(is_include: bool, patterns: &[String]) -> Vec<PatternMatcher> {
+fn create_patterns(is_include: bool, patterns: &[String]) -> Result<Vec<PatternMatcher>, UnsupportedConfigError> {
   patterns
     .iter()
     .filter(|pattern| *pattern != "**" && pattern.starts_with('!') != is_include)
     .map(|pattern| {
-      let pattern = pattern.replace('!', "");
-      PatternMatcher::from_pattern(&pattern)
+      let raw = pattern.as_str();
+      let without_negation = raw.strip_prefix('!').unwrap_or(raw);
+      PatternMatcher::try_from_pattern(without_negation).map_err(|error| UnsupportedConfigError::InvalidGlobPattern {
+        pattern: raw.to_string(),
+        error: error.to_string(),
+      })
     })
     .collect()
 }
@@ -361,7 +365,7 @@ fn create_identifiers(is_include: bool, patterns: &[String]) -> Vec<String> {
   patterns
     .iter()
     .filter(|pattern| *pattern != "**" && pattern.starts_with('!') != is_include)
-    .map(|pattern| pattern.replace('!', ""))
+    .map(|pattern| pattern.strip_prefix('!').unwrap_or(pattern).to_string())
     .collect()
 }
 

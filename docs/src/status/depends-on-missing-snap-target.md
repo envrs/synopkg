@@ -1,0 +1,7 @@
+## When this happens
+
+- ✓ Instance is in a [Snapped To](VERSION_GROUP_SNAPPED_TO) version group
+- ✘ An instance of the same dependency was not found in any of the snapped to packages
+- ! This is a misconfiguration resulting in this instance being orphaned
+
+## Severity

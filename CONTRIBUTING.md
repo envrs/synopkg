@@ -74,12 +74,13 @@ cargo run -- json --help
 ### Test Structure
 
 - Unit tests are co-located with source files as `*_test.rs` and tend to test complex functions in isolation.
-- The preferred tests are those at `src/visit_packages/**/*_test.rs` and `src/visit_formatting/**/*_test.rs` as they are integration tests which resemble real world use cases.
+- Many behavior tests are co-located as `*_test.rs` modules near implementation (for example `src/version_group/*_test.rs` and `src/visit_formatting/*_test.rs`) and resemble real use cases.
+- End-to-end CLI/integration tests live under `tests/`.
 - Integration tests use the builder pattern in `src/test/builder.rs` via the `TestBuilder` struct. The `TestBuilder` struct provides a fluent API for creating test cases that consist of package.json files, synopkg configuration files, and command line inputs.
-- The `TestBuilder` has a `.build()` method which returns a `Context` struct in the correct state to reproduce the required test scenario. There is also a `build_and_visit_packages()` method which returns a `Context` struct which has also been passed through `visit_packages()` for convenience.
+- The `TestBuilder` has a `.build()` method which returns a `Context` struct in the correct state to reproduce the required test scenario. There is also a `build_and_visit_packages()` method which returns a `Context` struct which has also been passed through package inspection for convenience.
 - Mock utilities are available in `src/test/mock.rs`
 - The `expect` function at `src/test/expect.rs` receives a `Context` struct and asserts that it is in the expected state. the `Vec` it receives is a list which must contain every expected package.json file that should be present in the context after the test has been run, in the expected state.
-- Examples of good tests to emulate can be found in `src/visit_packages/banned_test.rs`.
+- Examples of good tests to emulate can be found in `src/version_group/banned_test.rs` and `src/visit_formatting/format_test.rs`.
 
 ## High-level architecture and data flow
 
@@ -117,8 +118,8 @@ Determine which command and each CLI options were chosen and collect them into a
    - YAML
    - JSON
 
-- src/rcfile.rs is responsible for finding and reading the config file as an `Rcfile` struct.
-- src/config.rs defines a `Config` struct which combines the `Cli` and `Rcfile` structs into one.
+- `src/rcfile.rs` and `src/rcfile/from_disk.rs` are responsible for finding, loading, and validating config (`Rcfile`).
+- `src/cli.rs` parses CLI args (`Cli`), and `src/context/config.rs` combines CLI + rcfile into `Config`.
 
 #### 1c. Read package.json files
 
@@ -135,7 +136,7 @@ Now that we have a `Config` struct, we can use it to get paths to package.json f
 2. Resolve globs
 3. Read and Parse package.json files
 
-- src/packages.rs is responsible for reading and parsing package.json files into a `Packages` struct containing each `PackageJson` struct for each package.json file.
+- `src/source_patterns.rs` resolves which files to inspect, `src/disk.rs`/`src/disk/*` read and parse package.json/YAML files, and `src/sources/*` build source/instance data for the context.
 
 #### 1d. Collect project dependencies
 

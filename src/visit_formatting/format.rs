@@ -62,7 +62,8 @@ pub fn get_sorted_exports(rcfile: &Rcfile, contents: &Value) -> Option<Value> {
 
 /// Get a sorted version of the given property from package.json
 pub fn get_sorted_az(key: &str, contents: &Value) -> Option<Value> {
-  if let Some(value) = contents.pointer(format!("/{key}").as_str()) {
+  let pointer = format!("/{}", key.replace('~', "~0").replace('/', "~1"));
+  if let Some(value) = contents.pointer(&pointer) {
     let mut sorted = value.clone();
     sort_alphabetically(&mut sorted);
     if !is_identical(value, &sorted) {

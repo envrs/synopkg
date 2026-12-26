@@ -308,7 +308,7 @@ fn update_url(auth: Option<Auth>) -> UpdateUrl {
 }
 
 #[tokio::test]
-async fn a_response_is_cached_under_the_bare_url_whatever_auth_it_was_fetched_with() {
+async fn cache_entries_are_scoped_by_auth_identity() {
   let disk = Arc::new(MockDiskIo::new());
   let path = disk.root().join("cache").join("cache.json");
   let requests = RequestLog::default();
@@ -320,15 +320,19 @@ async fn a_response_is_cached_under_the_bare_url_whatever_auth_it_was_fetched_wi
     .await
     .expect("first fetch");
   client.fetch(&update_url(None)).await.expect("second fetch");
+  client
+    .fetch(&update_url(Some(Auth::Bearer("tok-cache-secret".to_string()))))
+    .await
+    .expect("third fetch same auth");
 
   assert_eq!(
     requests.sorted().len(),
-    1,
-    "the second fetch should be a hit on the first one's entry"
+    2,
+    "different auth identities must not share cache entries; same auth should hit"
   );
   drop(client);
   let written = disk.written_text(&path).expect("the cache is saved when the client is dropped");
   let state: CacheState = serde_json::from_str(&written).expect("valid JSON");
-  assert_eq!(state.entries.keys().collect::<Vec<_>>(), vec!["https://corp.example/npm/react"]);
+  assert_eq!(state.entries.len(), 2);
   assert!(!written.contains("tok-cache-secret"), "{written}");
 }

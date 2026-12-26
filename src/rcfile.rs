@@ -1,7 +1,7 @@
 use {
   crate::{
     dependency::DependencyType,
-    errors::UnsupportedConfigError,
+    errors::{UnsupportedConfigError, UnsupportedConfigErrors},
     group_selector::GroupSelector,
     sources::Sources,
     version_group::{AnyVersionGroup, VersionGroup},
@@ -98,6 +98,11 @@ pub fn compute_all_dependency_types(custom_types: &BTreeMap<String, CustomType>)
       },
     ),
   ]);
+  for name in custom_types.keys() {
+    if default_types.contains_key(name) {
+      return Err(UnsupportedConfigError::CustomTypeNameCollision { name: name.clone() });
+    }
+  }
   default_types
     .iter()
     .chain(custom_types.iter())
@@ -365,38 +370,67 @@ pub fn validate_raw_dep_types(raw: &[String], all: &[DependencyType]) -> Result<
   Ok(())
 }
 
-impl TryFrom<RawRcfile> for Rcfile {
-  type Error = UnsupportedConfigError;
+impl Rcfile {
+  pub fn from_raw(raw: RawRcfile) -> Result<Self, UnsupportedConfigErrors> {
+    let mut errors: Vec<UnsupportedConfigError> = vec![];
 
-  fn try_from(raw: RawRcfile) -> Result<Self, UnsupportedConfigError> {
     // Dep-type validation for `dependency_groups`, `semver_groups`, and
     // `version_groups` is deferred to `Context::create` so user-referenced
     // catalog dep types like `pnpmCatalog:react18` (which only exist after
     // catalog discovery) resolve correctly.
-    let all_dependency_types = compute_all_dependency_types(&raw.custom_types)?;
+    let all_dependency_types = match compute_all_dependency_types(&raw.custom_types) {
+      Ok(types) => Some(types),
+      Err(err) => {
+        errors.push(err);
+        None
+      }
+    };
+
     let mut dependency_groups = vec![];
     for dg in raw.dependency_groups {
-      let selector = GroupSelector::new(dg.dependencies, dg.dependency_types, dg.alias_name, dg.packages, dg.specifier_types);
-      dependency_groups.push(selector);
+      match GroupSelector::new(dg.dependencies, dg.dependency_types, dg.alias_name, dg.packages, dg.specifier_types) {
+        Ok(selector) => dependency_groups.push(selector),
+        Err(err) => errors.push(err),
+      }
     }
+
     let mut semver_groups = vec![SemverGroup::get_exact_local_specifiers()];
     for group_config in raw.semver_groups {
-      let semver_group = SemverGroup::from_config(group_config)?;
-      semver_groups.push(semver_group);
+      match SemverGroup::from_config(group_config) {
+        Ok(semver_group) => semver_groups.push(semver_group),
+        Err(err) => errors.push(err),
+      }
     }
     semver_groups.push(SemverGroup::get_catch_all());
 
     let mut update_groups = vec![];
     for group_config in raw.update_groups {
-      update_groups.push(UpdateGroup::from_config(group_config)?);
+      match UpdateGroup::from_config(group_config) {
+        Ok(update_group) => update_groups.push(update_group),
+        Err(err) => errors.push(err),
+      }
     }
 
-    let value_groups = raw
-      .value_groups
-      .into_iter()
-      .enumerate()
-      .map(|(index, group_config)| ValueGroup::from_config(group_config, index))
-      .collect::<Result<_, _>>()?;
+    let mut value_groups = vec![];
+    for (index, group_config) in raw.value_groups.into_iter().enumerate() {
+      match ValueGroup::from_config(group_config, index) {
+        Ok(value_group) => value_groups.push(value_group),
+        Err(err) => errors.push(err),
+      }
+    }
+
+    if raw.max_concurrent_requests == 0 {
+      errors.push(UnsupportedConfigError::InvalidMaxConcurrentRequests);
+    }
+    if let Some(indent) = raw.indent.as_deref()
+      && (indent.is_empty() || indent.len() > 16 || !indent.chars().all(|c| c == ' ' || c == '\t'))
+    {
+      errors.push(UnsupportedConfigError::InvalidIndent);
+    }
+
+    if !errors.is_empty() {
+      return Err(UnsupportedConfigErrors(errors));
+    }
 
     Ok(Rcfile {
       dependency_groups,
@@ -417,8 +451,16 @@ impl TryFrom<RawRcfile> for Rcfile {
       update_groups,
       value_groups,
       version_groups: raw.version_groups,
-      all_dependency_types,
+      all_dependency_types: all_dependency_types.expect("dependency types present when no errors"),
     })
+  }
+}
+
+impl TryFrom<RawRcfile> for Rcfile {
+  type Error = UnsupportedConfigError;
+
+  fn try_from(raw: RawRcfile) -> Result<Self, UnsupportedConfigError> {
+    Rcfile::from_raw(raw).map_err(|errs| errs.0.into_iter().next().expect("non-empty errors"))
   }
 }
 
@@ -495,7 +537,7 @@ impl Rcfile {
       .collect::<Result<Vec<_>, _>>()?;
     let catalog_dep_type_names = self.catalog_dep_type_names();
     if !catalog_dep_type_names.is_empty() {
-      all_groups.push(VersionGroup::for_catalog_definitions(catalog_dep_type_names));
+      all_groups.push(VersionGroup::for_catalog_definitions(catalog_dep_type_names)?);
     }
     all_groups.push(VersionGroup::get_catch_all());
     Ok(all_groups)

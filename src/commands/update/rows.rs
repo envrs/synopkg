@@ -9,7 +9,8 @@ use {
     registry::updates::RegistryUpdates,
     tui::UpdateRow,
   },
-  std::collections::HashMap,
+  node_semver::Version,
+  std::{cmp::Ordering, collections::HashMap},
 };
 
 /// Build the table of rows for the update view. Pure data transform —
@@ -94,9 +95,18 @@ fn bucket_by_current_specifier(outdated: Vec<(InstanceIdx, &Instance)>) -> Vec<B
     b.indices
       .len()
       .cmp(&a.indices.len())
-      .then_with(|| b.current_version.cmp(&a.current_version))
+      .then_with(|| cmp_version_desc(a.current_version.as_deref(), b.current_version.as_deref()))
   });
   buckets
+}
+
+fn cmp_version_desc(a: Option<&str>, b: Option<&str>) -> Ordering {
+  match (a.and_then(|v| v.parse::<Version>().ok()), b.and_then(|v| v.parse::<Version>().ok())) {
+    (Some(a), Some(b)) => b.cmp(&a),
+    (Some(_), None) => Ordering::Less,
+    (None, Some(_)) => Ordering::Greater,
+    (None, None) => b.cmp(&a),
+  }
 }
 
 /// Keep only the rows the user picked, then rewrite each remaining row's
@@ -120,4 +130,16 @@ pub fn filter_rows_for_display(rows: &[UpdateRow], selection: &[bool]) -> Vec<Up
     }
   }
   filtered
+}
+
+#[cfg(test)]
+mod rows_test {
+  use {super::cmp_version_desc, std::cmp::Ordering};
+
+  #[test]
+  fn semver_versions_sort_numerically_descending() {
+    assert_eq!(cmp_version_desc(Some("1.2.0"), Some("1.10.0")), Ordering::Greater);
+    assert_eq!(cmp_version_desc(Some("1.10.0"), Some("1.2.0")), Ordering::Less);
+    assert_eq!(cmp_version_desc(Some("2.0.0"), Some("10.0.0")), Ordering::Greater);
+  }
 }

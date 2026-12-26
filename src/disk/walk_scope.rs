@@ -20,7 +20,7 @@ use {
 /// certain, so the files found are the same.
 #[derive(Debug)]
 pub(super) struct WalkScope {
-  root: PathBuf,
+  pub(super) root: PathBuf,
   /// `None` when some pattern is of a kind not reasoned about here, in
   /// which case every directory is entered.
   patterns: Option<Vec<ScopePattern>>,

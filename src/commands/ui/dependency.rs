@@ -17,7 +17,7 @@ pub fn print(ctx: &Context, dependency: &DependencyCore, group_variant: &str) {
     None => {
       let name = &dependency.internal_name;
       error!("Dependency '{name}' has an unknown state, this is a bug in synopkg");
-      unreachable!("Unknown Dependency State");
+      info_line!("{}", invalid_line(ctx, dependency, group_variant));
     }
   }
 }
@@ -38,7 +38,7 @@ pub fn line(ctx: &Context, dependency: &DependencyCore, group_variant: &str) -> 
       Some(Severity::Error) | Some(Severity::Fix) => invalid_line(ctx, dependency, group_variant),
       _ => suspect_line(ctx, dependency, group_variant),
     },
-    InstanceState::Unknown => return None,
+    InstanceState::Unknown => suspect_line(ctx, dependency, group_variant),
   };
   Some(line)
 }

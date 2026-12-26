@@ -14,6 +14,13 @@ mod subcommand;
 
 pub use subcommand::{Inspection, Subcommand};
 
+/// Print top-level CLI help.
+pub fn print_help() {
+  let mut cmd = definition::create();
+  let _ = cmd.print_help();
+  println!();
+}
+
 #[derive(Debug)]
 pub enum SortBy {
   Count,
@@ -107,8 +114,8 @@ impl Default for Cli {
 impl Cli {
   /// Parse all command-line arguments from the user into a `Cli` struct
   pub fn parse(args: &[String]) -> Result<Self, SynopkgError> {
-    fn from_arg_matches(subcommand: Subcommand, matches: &ArgMatches) -> Cli {
-      let cwd = env::current_dir().unwrap();
+    fn from_arg_matches(subcommand: Subcommand, matches: &ArgMatches) -> Result<Cli, SynopkgError> {
+      let cwd = env::current_dir().map_err(|err| SynopkgError::InvalidCwd(err.to_string()))?;
       let dependencies = get_patterns(matches, "dependencies");
       let dependency_types = get_patterns(matches, "dependency-types");
       let packages = get_patterns(matches, "packages");
@@ -117,11 +124,11 @@ impl Cli {
         None
       } else {
         Some(
-          GroupSelector::new(dependencies, dependency_types, "CLI filters".to_string(), packages, specifier_types)
+          GroupSelector::new(dependencies, dependency_types, "CLI filters".to_string(), packages, specifier_types)?
             .admitting_scoped_overrides(),
         )
       };
-      Cli {
+      Ok(Cli {
         check: (matches!(&subcommand, Subcommand::Format | Subcommand::Update)) && matches.get_flag("check"),
         config_path: matches.get_one::<PathBuf>("config").map(|config_path| {
           if config_path.is_absolute() {
@@ -149,7 +156,7 @@ impl Cli {
         source_mode: get_source_mode(matches),
         subcommand,
         target: get_target(matches),
-      }
+      })
     }
 
     fn from_deprecated(subcommand: Subcommand) -> Cli {
@@ -167,18 +174,19 @@ impl Cli {
           .subcommand()
           .and_then(|subcommand| match subcommand {
             ("fix", matches) => Some(from_arg_matches(Subcommand::Fix, matches)),
-            ("fix-mismatches", _) => Some(from_deprecated(Subcommand::FixMismatches)),
+            ("fix-mismatches", _) => Some(Ok(from_deprecated(Subcommand::FixMismatches))),
             ("format", matches) => Some(from_arg_matches(Subcommand::Format, matches)),
             ("json", matches) => Some(from_arg_matches(Subcommand::Json, matches)),
             ("lint", matches) => Some(from_arg_matches(Subcommand::Lint, matches)),
-            ("lint-semver-ranges", _) => Some(from_deprecated(Subcommand::LintSemverRanges)),
+            ("lint-semver-ranges", _) => Some(Ok(from_deprecated(Subcommand::LintSemverRanges))),
             ("list", matches) => Some(from_arg_matches(Subcommand::List, matches)),
-            ("list-mismatches", _) => Some(from_deprecated(Subcommand::ListMismatches)),
-            ("prompt", _) => Some(from_deprecated(Subcommand::Prompt)),
-            ("set-semver-ranges", _) => Some(from_deprecated(Subcommand::SetSemverRanges)),
+            ("list-mismatches", _) => Some(Ok(from_deprecated(Subcommand::ListMismatches))),
+            ("prompt", _) => Some(Ok(from_deprecated(Subcommand::Prompt))),
+            ("set-semver-ranges", _) => Some(Ok(from_deprecated(Subcommand::SetSemverRanges))),
             ("update", matches) => Some(from_arg_matches(Subcommand::Update, matches)),
             _ => None,
           })
+          .transpose()?
           .ok_or(SynopkgError::NoSubcommand)
       })
   }
@@ -245,14 +253,16 @@ fn should_show(matches: &ArgMatches, name: &str) -> bool {
     .ok()
     .flatten()
     .map(|show| {
-      let names = show.collect_vec();
-      if names.contains(&&"all".to_string()) {
-        true
-      } else if names.contains(&&"none".to_string()) {
-        false
-      } else {
-        names.contains(&&name.to_string())
+      let mut value = false;
+      for token in show {
+        match token.as_str() {
+          "all" => value = true,
+          "none" => value = false,
+          t if t == name => value = true,
+          _ => {}
+        }
       }
+      value
     })
     .unwrap_or(false)
 }

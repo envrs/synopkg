@@ -1,0 +1,38 @@
+When using the `format` command, enables sorting the `exports` property of `package.json` files.
+
+By default, Synopkg will order properties according to the Node.js documentation for [conditional exports](https://nodejs.org/api/packages.html#conditional-exports).
+
+## Default Value
+
+```json title=".synopkgrc.json"
+{
+  "sortExports": [
+    "types",
+    "node-addons",
+    "node",
+    "browser",
+    "module",
+    "import",
+    "require",
+    "svelte",
+    "development",
+    "production",
+    "script",
+    "default"
+  ]
+}
+```
+
+## Disable
+
+Set to an empty array to disable.
+
+```json title=".synopkgrc.json"
+{
+  "sortExports": []
+}
+```
+
+> **Note:**
+There is no equivalent CLI Option for this configuration.
+

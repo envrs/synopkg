@@ -12,6 +12,8 @@ pub enum NodeJsError {
   InvalidUtf8(#[from] std::string::FromUtf8Error),
   #[error("Executing Node.js failed with stderr:\n\n{0}")]
   ProcessFailed(String),
+  #[error("Node.js config evaluation timed out after {0} seconds")]
+  TimedOut(u64),
 }
 
 #[derive(Debug, Error)]

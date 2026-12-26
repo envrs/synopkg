@@ -72,13 +72,13 @@ fn corrupt_cache_file_is_left_untouched_by_lint() {
   assert_eq!(fs::read_to_string(workspace.cache_file()).unwrap(), "not valid json");
 }
 
-/// A cache file with one entry for `url`, written just now
-fn fresh_cache(url: &str, version: &str) -> String {
+/// A cache file with one entry for `key`, written just now
+fn fresh_cache(key: &str, version: &str) -> String {
   let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
   format!(
     r#"{{
   "entries": {{
-    "{url}": {{
+    "{key}": {{
       "cached_at": {now},
       "data": {{ "name": "react", "versions": ["{version}"] }}
     }}
@@ -90,7 +90,7 @@ fn fresh_cache(url: &str, version: &str) -> String {
 #[test]
 fn update_reads_fresh_cache_entries_and_leaves_the_file_untouched() {
   let workspace = Workspace::new("update-cache-hit", PACKAGE_JSON_WITH_REACT);
-  let seed = fresh_cache("https://registry.npmjs.org/react", "99.0.0");
+  let seed = fresh_cache("https://registry.npmjs.org/react anon", "99.0.0");
   workspace.seed_cache(&seed);
 
   let output = workspace.run(&["update", "--dry-run"]);
@@ -104,14 +104,15 @@ fn update_reads_fresh_cache_entries_and_leaves_the_file_untouched() {
 }
 
 #[test]
-fn update_asks_for_the_registry_in_the_project_npmrc_and_keys_the_cache_by_its_url_alone() {
+fn update_asks_for_the_registry_in_the_project_npmrc_and_keys_the_cache_by_auth_identity() {
   let workspace = Workspace::new("update-npmrc-registry", PACKAGE_JSON_WITH_REACT);
   fs::write(
     workspace.0.join(".npmrc"),
     "registry=https://corp.example/npm/\n//corp.example/npm/:_authToken=tok-secret-5e1d\n",
   )
   .expect("write .npmrc");
-  let seed = fresh_cache("https://corp.example/npm/react", "99.0.0");
+  // Key is namespaced by auth identity (FNV-1a of "Bearer tok-secret-5e1d").
+  let seed = fresh_cache("https://corp.example/npm/react auth:647693c9f2480ff3", "99.0.0");
   workspace.seed_cache(&seed);
 
   let output = workspace.run(&["update", "--dry-run"]);
@@ -127,7 +128,7 @@ fn update_asks_for_the_registry_in_the_project_npmrc_and_keys_the_cache_by_its_u
 #[test]
 fn update_prints_only_the_lines_of_the_chosen_log_levels() {
   let workspace = Workspace::new("update-log-levels", PACKAGE_JSON_WITH_REACT);
-  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react", "99.0.0"));
+  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react anon", "99.0.0"));
 
   let update_line = "   1x react 1.0.0 → 99.0.0";
   let output = workspace.run(&["update", "--dry-run"]);
@@ -147,7 +148,7 @@ fn update_prints_only_the_lines_of_the_chosen_log_levels() {
 #[test]
 fn update_prints_debug_lines_logged_while_loading_the_cache() {
   let workspace = Workspace::new("update-debug-cache-load", PACKAGE_JSON_WITH_REACT);
-  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react", "99.0.0"));
+  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react anon", "99.0.0"));
 
   let output = workspace.run(&["update", "--dry-run", "--log-levels", "debug"]);
 
@@ -158,7 +159,7 @@ fn update_prints_debug_lines_logged_while_loading_the_cache() {
 #[test]
 fn interactive_update_without_a_terminal_says_it_needs_one() {
   let workspace = Workspace::new("update-interactive-not-a-tty", PACKAGE_JSON_WITH_REACT);
-  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react", "99.0.0"));
+  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react anon", "99.0.0"));
 
   let output = workspace.run(&["update", "--dry-run", "--interactive"]);
 
@@ -168,7 +169,7 @@ fn interactive_update_without_a_terminal_says_it_needs_one() {
 #[test]
 fn update_says_so_when_nothing_is_outdated() {
   let workspace = Workspace::new("update-nothing-outdated", PACKAGE_JSON_WITH_REACT);
-  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react", "1.0.0"));
+  workspace.seed_cache(&fresh_cache("https://registry.npmjs.org/react anon", "1.0.0"));
 
   let output = workspace.run(&["update", "--dry-run"]);
 

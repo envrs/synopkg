@@ -201,11 +201,11 @@ impl Route {
       .filter(|_| !text.contains(":///"))
       .and_then(|mut url| {
         let auth = basic(&url);
-        url
-          .set_password(None)
-          .and_then(|()| url.set_username(""))
-          .ok()
-          .map(|()| (Route::Valid(url), auth))
+        url.set_password(None).and_then(|()| url.set_username("")).ok().map(|()| {
+          url.set_query(None);
+          url.set_fragment(None);
+          (Route::Valid(url), auth)
+        })
       })
       .unwrap_or_else(|| {
         let route = Route::Invalid {
