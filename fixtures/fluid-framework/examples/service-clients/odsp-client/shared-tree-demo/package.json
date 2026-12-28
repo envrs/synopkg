@@ -1,36 +1,8 @@
 {
 	"name": "@fluid-example/shared-tree-demo",
-	"version": "2.91.0",
-	"private": true,
 	"description": "A shared tree demo using react and odsp client",
-	"homepage": "https://fluidframework.com",
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/microsoft/FluidFramework.git",
-		"directory": "examples/service-clients/odsp-client/shared-tree-demo"
-	},
-	"license": "MIT",
+	"version": "2.91.0",
 	"author": "Microsoft and contributors",
-	"type": "module",
-	"scripts": {
-		"build": "fluid-build . --task build",
-		"build:compile": "fluid-build . --task compile",
-		"build:esnext": "tsc --project ./tsconfig.json",
-		"check:biome": "biome check .",
-		"check:format": "npm run check:biome",
-		"clean": "rimraf --glob dist lib \"**/*.tsbuildinfo\" \"**/*.build.log\" nyc",
-		"eslint": "eslint --quiet --format stylish src",
-		"eslint:fix": "eslint --quiet --format stylish src --fix --fix-type problem,suggestion,layout",
-		"format": "npm run format:biome",
-		"format:biome": "biome check . --write",
-		"lint": "fluid-build . --task lint",
-		"lint:fix": "fluid-build . --task eslint:fix --task format",
-		"prepack": "npm run webpack",
-		"start": "webpack serve --config webpack.config.cjs",
-		"start:test": "webpack serve --config webpack.test.cjs",
-		"webpack": "webpack --env production",
-		"webpack:dev": "webpack --env development"
-	},
 	"dependencies": {
 		"@azure/msal-browser": "^3.25.0",
 		"@fluidframework/odsp-client": "workspace:~",
@@ -63,6 +35,34 @@
 		"webpack-cli": "^5.1.4",
 		"webpack-dev-server": "~4.15.2"
 	},
+	"homepage": "https://fluidframework.com",
+	"license": "MIT",
+	"private": true,
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/microsoft/FluidFramework.git",
+		"directory": "examples/service-clients/odsp-client/shared-tree-demo"
+	},
+	"scripts": {
+		"build": "fluid-build . --task build",
+		"build:compile": "fluid-build . --task compile",
+		"build:esnext": "tsc --project ./tsconfig.json",
+		"check:biome": "biome check .",
+		"check:format": "npm run check:biome",
+		"clean": "rimraf --glob dist lib \"**/*.tsbuildinfo\" \"**/*.build.log\" nyc",
+		"eslint": "eslint --quiet --format stylish src",
+		"eslint:fix": "eslint --quiet --format stylish src --fix --fix-type problem,suggestion,layout",
+		"format": "npm run format:biome",
+		"format:biome": "biome check . --write",
+		"lint": "fluid-build . --task lint",
+		"lint:fix": "fluid-build . --task eslint:fix --task format",
+		"prepack": "npm run webpack",
+		"start": "webpack serve --config webpack.config.cjs",
+		"start:test": "webpack serve --config webpack.test.cjs",
+		"webpack": "webpack --env production",
+		"webpack:dev": "webpack --env development"
+	},
+	"type": "module",
 	"typeValidation": {
 		"disabled": true
 	}

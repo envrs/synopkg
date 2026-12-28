@@ -1,0 +1,7 @@
+## When this happens
+
+- ✓ Instance is in a [Highest Semver](VERSION_GROUP_HIGHEST_SEMVER) or [Lowest Semver](VERSION_GROUP_LOWEST_SEMVER) version group
+- ! [Local Instance](REF_GLOSSARY#local-instance) has no version property
+- ! Not an error on its own unless an instance of it mismatches
+
+## Severity

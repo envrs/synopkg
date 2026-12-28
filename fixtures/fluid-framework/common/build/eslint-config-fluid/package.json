@@ -1,27 +1,8 @@
 {
 	"name": "@fluidframework/eslint-config-fluid",
-	"version": "2.91.0",
-	"private": true,
 	"description": "Shareable ESLint config for the Fluid Framework",
-	"homepage": "https://fluidframework.com",
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/microsoft/FluidFramework.git",
-		"directory": "common/build/eslint-config-fluid"
-	},
-	"license": "MIT",
+	"version": "2.91.0",
 	"author": "Microsoft and contributors",
-	"main": "index.js",
-	"scripts": {
-		"build": "npm run print-configs && npm run prettier",
-		"build:readme:disabled": "markdown-magic --files \"**/*.md\"",
-		"clean": "rimraf --glob dist \"**/*.build.log\"",
-		"format": "npm run prettier:fix",
-		"prettier": "prettier --check . --cache --ignore-path ../../../.prettierignore",
-		"prettier:fix": "prettier --write . --cache --ignore-path ../../../.prettierignore",
-		"print-configs": "tsx scripts/print-configs.ts printed-configs",
-		"test": "echo TODO: add tests"
-	},
 	"dependencies": {
 		"@eslint-community/eslint-plugin-eslint-comments": "~4.5.0",
 		"@eslint/eslintrc": "~3.3.3",
@@ -59,7 +40,6 @@
 		"tsx": "^4.21.0",
 		"typescript": "~5.4.5"
 	},
-	"packageManager": "pnpm@10.18.3+sha512.bbd16e6d7286fd7e01f6b3c0b3c932cda2965c06a908328f74663f10a9aea51f1129eea615134bf992831b009eabe167ecb7008b597f40ff9bc75946aadfb08d",
 	"fluidBuild": {
 		"tasks": {
 			"prettier": {
@@ -76,6 +56,10 @@
 			}
 		}
 	},
+	"homepage": "https://fluidframework.com",
+	"license": "MIT",
+	"main": "index.js",
+	"packageManager": "pnpm@10.18.3+sha512.bbd16e6d7286fd7e01f6b3c0b3c932cda2965c06a908328f74663f10a9aea51f1129eea615134bf992831b009eabe167ecb7008b597f40ff9bc75946aadfb08d",
 	"pnpm": {
 		"commentsOverrides": [
 			"serialize-javascript - CVE-2024-11831 impacts version 6.0.0 which is pinned by mocha 10.4.0, which in turn comes from mocha-multi-reporters 1.5.1 (which has no updated version at this time)"
@@ -87,6 +71,22 @@
 			"esbuild",
 			"unrs-resolver"
 		]
+	},
+	"private": true,
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/microsoft/FluidFramework.git",
+		"directory": "common/build/eslint-config-fluid"
+	},
+	"scripts": {
+		"build": "npm run print-configs && npm run prettier",
+		"build:readme:disabled": "markdown-magic --files \"**/*.md\"",
+		"clean": "rimraf --glob dist \"**/*.build.log\"",
+		"format": "npm run prettier:fix",
+		"prettier": "prettier --check . --cache --ignore-path ../../../.prettierignore",
+		"prettier:fix": "prettier --write . --cache --ignore-path ../../../.prettierignore",
+		"print-configs": "tsx scripts/print-configs.ts printed-configs",
+		"test": "echo TODO: add tests"
 	},
 	"typeValidation": {
 		"disabled": true

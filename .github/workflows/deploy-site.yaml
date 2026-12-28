@@ -1,41 +1,47 @@
-name: Deploy to GitHub Pages
-
-defaults:
-  run:
-    shell: bash
-    working-directory: site
+name: Deploy docs
 
 on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
+      - dev
 
 jobs:
-  deploy:
-    name: Deploy to GitHub Pages
+  build:
+    name: Build docs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v6
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
+      - name: Install mdBook
+        uses: taiki-e/install-action@v2
         with:
-          node-version: 24
-          cache: 'pnpm'
+          tool: mdbook
 
-      - name: Install dependencies
-        run: pnpm install
+      - name: Build mdBook
+        run: mdbook build docs
 
-      - name: Build website
-        run: pnpm run build
+      - name: Build Rust API docs
+        run: cargo doc --locked --no-deps
+
+      - name: Assemble docs artifact
+        run: |
+          mkdir -p dist
+          cp -r docs/book/* dist/
+          mkdir -p dist/api
+          cp -r target/doc/* dist/api/
 
       - name: Deploy to GitHub Pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./site/dist
+          publish_dir: ./dist
           user_name: github-actions[bot]
           user_email: 41898282+github-actions[bot]@users.noreply.github.com

@@ -1,0 +1,4 @@
+## When this happens
+
+- ✓ Instance matches its [Same Minor](VERSION_GROUP_SAME_MINOR) version group
+- ✓ Instance matches its [With Range](SEMVER_GROUP_WITH_RANGE) semver group

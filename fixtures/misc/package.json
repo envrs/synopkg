@@ -1,5 +1,5 @@
 {
-  "author": "envrs <dev.sulaiman@icloud.com> (https://github.com/envrs)",
+  "author": "Md Sulaiman <admin@khulnasoft.com> (https://github.com/envrs)",
   "private": true,
   "repository": {
     "url": "git://github.com/User/repo",
@@ -36,9 +36,15 @@
     "url": "https://server.com/foo.tgz"
   },
   "description": "Some package",
-  "bugs": { "url": "https://github.com/envrs/foopkg/issues" },
-  "files": ["dist"],
-  "engines": { "node": ">=20" },
+  "bugs": {
+    "url": "https://github.com/envrs/foopkg/issues"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "find-curried-functions-without-arity": "tsx scripts/find-curried-functions-without-arity.ts",
     "format:source": "prettier --write .",
@@ -59,7 +65,14 @@
   },
   "version": "0.1.0",
   "packageManager": "npm@7.0.0",
-  "keywords": ["B", "@B", "1B", "1A", "@A", "A"],
+  "keywords": [
+    "B",
+    "@B",
+    "1B",
+    "1A",
+    "@A",
+    "A"
+  ],
   "someVersion": "1.2.3",
   "dependencies": {
     "range-lt": "<6.0",

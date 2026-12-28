@@ -1,0 +1,114 @@
+## Catalog Definition
+
+The entry in a pnpm or Bun catalog that holds the actual version specifier for a dependency. Catalog definitions live in `pnpm-workspace.yaml` for pnpm or under `/catalog`, `/catalogs/{name}`, `/workspaces/catalog`, or `/workspaces/catalogs/{name}` in the root `package.json` for Bun. Consumer packages reference a definition with the `catalog:` or `catalog:{name}` protocol instead of writing the version directly.
+
+## Complex Semver
+
+A semver version with conditional logic, such as `^1.2.3-alpha || ~1.2.3-rc.1`.
+
+## Custom Type
+
+A user-defined configuration that extends synopkg to manage parts of your package.json files beyond the default dependency types. Custom types behave identically to the default dependency types (such as `prod` or `peer`) but allow you to manage additional sections like `engines`, `packageManager`, or arbitrary nested properties.
+
+## Dependency Group
+
+A collection of related dependencies that are merged together and treated as one. Dependencies can be grouped by name pattern, package location, or dependency type.
+
+## Dependency Type
+
+Refers to the path/location within package.json files where dependencies are defined. The standard types include `prod` (`dependencies`), `dev` (`devDependencies`), `peer` (`peerDependencies`), `overrides`, `pnpmOverrides`, `resolutions`, and `local` (the package's own `version` property).
+
+## Dependency
+
+A package that your project relies on. In synopkg, this refers to an npm package that's listed in any of the dependency fields of your package.json files. A dependency has a name and a version specifier.
+
+## Instance
+
+A specific occurrence of a dependency in your monorepo, for example:
+
+- There are 4 packages in your monorepo (A, B, C, and D).
+- A, B, C, and D all depend on `uuid`.
+- A, B, and C each have it under `dependencies` (3x).
+- D has it under `devDependencies` and `peerDependencies` (2x).
+
+There are 5 "instances" of the 1 "dependency" `uuid`.
+
+## Key
+
+The property name an [Instance](#instance) is written under within its [Dependency Type](#dependency-type), such as `qar@1>zoo` in pnpm overrides. For a nested npm override, synopkg joins the keys on its path with `>`: `{"qar@1": {"zoo": "2.0.0"}}` has the key `qar@1>zoo`, which does not appear in the file. For an ordinary dependency, the key is its name.
+
+## Local Instance
+
+A specific occurrence of a dependency in your monorepo that is defined by the package's own `version` property. This is a package developed internally within your monorepo.
+
+## Override Reference
+
+An override whose value is `$zoo`, meaning the version the root `package.json` declares for `zoo`. It is left out of version mismatch checks and has the status [IsOverrideReference](STATUS_IS_OVERRIDE_REFERENCE).
+
+## Package
+
+A module within your monorepo defined by a package.json file. In a monorepo, you typically have multiple packages that may depend on each other and on external dependencies.
+
+## Rcfile
+
+A configuration file for synopkg (typically `.synopkgrc`, `.synopkgrc.js`, `.synopkgrc.json`, etc.) that defines how dependencies should be managed. This includes settings like version groups, semver groups, formatting options, and more.
+
+## Scoped Override
+
+A [pnpm](REF_DEPENDENCY_TYPES#pnpm-override-keys) or [npm](REF_DEPENDENCY_TYPES#npm-override-keys) override, or a [resolution](REF_DEPENDENCY_TYPES#resolution-keys) in a Yarn project, whose [key](#key) names a parent, a version range or both, such as `qar@1>zoo`, `zoo@<2` or `qar/zoo`, or a pnpm override with a `:prod`, `:optional` or `:peer` suffix, such as `zoo:prod`. It replaces a dependency only for some of its dependents, so it is left out of version mismatch checks. A scoped override is only selected by a `dependencies` pattern that matches its key, such as `qar@1>zoo` or `**>zoo`. Otherwise synopkg reports it as [IsScopedOverride](STATUS_IS_SCOPED_OVERRIDE) and leaves it unchanged.
+
+## Semver Group
+
+A configuration that defines how semver ranges should be formatted for a specific set of dependencies. For example, you might want production dependencies to use exact versions (`1.2.3`) while development dependencies use caret ranges (`^1.2.3`).
+
+## Semver Number
+
+The version number portion of the version specifier, such as `1.2.3`, excluding any [Semver Range](#semver-range) that may be present.
+
+## Semver Range
+
+A pattern that specifies which versions of a dependency are acceptable. Common ranges include exact (`1.2.3`), caret (`^1.2.3`, which allows compatible minor and patch updates), and tilde (`~1.2.3`, which allows compatible patch updates).
+
+## Semver
+
+Semantic Versioning, a versioning scheme that uses a three-part number (MAJOR.MINOR.PATCH) to convey meaning about the underlying changes. Major versions indicate breaking changes, minor versions indicate new features without breaking changes, and patch versions indicate bug fixes.
+
+## Severity
+
+The user-tunable treatment of a [Status Code](#status-code) on a particular instance: `fix` (auto-fix it), `warn` (surface but exit 0), or `error` (surface and exit 1). Set via the `severity` map on a [Version Group](#version-group). See [severity](REF_SEVERITY) for the full semantics.
+
+## Simple Semver
+
+A typical semver version such as `1.2.3`, `^1.2.3`, or `1.2.3-alpha`.
+
+## Source Mode
+
+Controls how user-supplied `source` patterns (in the rcfile or via `--source`) combine with workspace discovery. `"replace"` (default) discards discovered patterns and uses only the user patterns; `"extend"` appends user patterns after discovered ones, letting gitignore-style negations such as `!apps/legacy` exclude discovered entries. See [`sourceMode`](config/source.md_MODE).
+
+## Specifier
+
+The full version string for a dependency, including any prefixes or range indicators. Examples include `^1.2.3`, `~1.2.3`, `>=1.0.0`, `1.x`, and `*`.
+
+## Specifier Type
+
+A categorization of version specifiers based on their format. Types include `exact` (`1.2.3`), `range` (`^1.2.3`), `latest` (`*`), `tag` (`alpha`), and others like `file`, `git`, or `url`.
+
+## Status Code
+
+A code assigned by synopkg to each dependency instance that indicates its validation status. Status codes help identify issues such as version mismatches, banned dependencies, or configurations that need attention.
+
+## Update Group
+
+A configuration that controls which registry updates are eligible for a specific set of dependency instances. Update groups can clamp matched instances to patch-only or minor-only updates, or skip them from update consideration entirely. They affect only the [update](../command/update.md) command and are independent of [version groups](../version-groups.md) and [semver groups](`semver-group`).
+
+## Update Target
+
+The greediness of an [update](../command/update.md) run. `"patch"` allows only same major and minor with a higher patch; `"minor"` allows same major with a higher minor or patch; `"latest"` allows any newer version including major bumps. Set via the `--target` CLI flag or the `target` field on an [Update Group](#update-group). When both apply to the same instance, the stricter of the two wins (`patch` < `minor` < `latest`).
+
+## Version Group
+
+A configuration object that defines a partition of your monorepo with its own versioning policy. Version groups let you create separate rules for different sections of your project, such as pinning specific dependencies to exact versions, banning certain dependencies, or ensuring dependencies follow the version used by a specific package.
+
+## Workspace
+
+A collection of packages managed together in a monorepo. Workspaces are typically defined by your package manager (npm, Yarn, pnpm) and help synopkg locate all the package.json files in your project.

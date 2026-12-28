@@ -10,6 +10,8 @@ pub mod dependency;
 pub mod group;
 pub mod icon;
 pub mod instance;
+pub mod instance_lines;
 pub mod package;
+pub mod text;
 pub mod update_row;
 pub mod util;

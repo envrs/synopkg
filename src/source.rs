@@ -1,5 +1,5 @@
 use {
-  crate::errors::UnsupportedConfigError,
+  crate::{errors::UnsupportedConfigError, instance::Severity, json_pointer},
   serde::{Deserialize, Serialize},
   serde_json::Value,
 };
@@ -13,11 +13,13 @@ mod source_test;
 /// Embedded on `DependencyType` so iteration can pair sources × dep types.
 /// Default for user `customTypes` is `PackageJson`. Auto-generated catalog
 /// dep types set this explicitly (`pnpmCatalog*` → `PnpmWorkspace`,
-/// `bunCatalog*` → `PackageJson`).
+/// `bunCatalog*` → `PackageJson`, `yarnCatalog*` → `YarnRc`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum SourceKind {
   PackageJson,
   PnpmWorkspace,
+  /// Not accepted by `parse`, as only Yarn's catalogs are read from `.yarnrc.yml`
+  YarnRc,
 }
 
 impl SourceKind {
@@ -42,6 +44,29 @@ pub struct FormatMismatch {
   pub property_path: String,
   /// The broken linting rule
   pub variant: FormatMismatchVariant,
+  /// How `format --check` treats this mismatch. `format` fixes every
+  /// mismatch, whatever its severity.
+  pub severity: Severity,
+  /// Is the property within an object which is removed with it? When it is,
+  /// each object its removal leaves empty is removed too.
+  pub is_within_removed_object: bool,
+}
+
+impl FormatMismatch {
+  /// Change `contents` so that it no longer has this mismatch.
+  pub fn apply_to(&self, contents: &mut Value) {
+    match self.variant {
+      FormatMismatchVariant::PropertyIsBannedByValueGroup | FormatMismatchVariant::PropertyIsNotInValueGroup
+        if self.is_within_removed_object =>
+      {
+        json_pointer::remove_with_emptied_parents(contents, &self.property_path, "")
+      }
+      FormatMismatchVariant::PropertyIsBannedByValueGroup | FormatMismatchVariant::PropertyIsNotInValueGroup => {
+        json_pointer::remove(contents, &self.property_path)
+      }
+      _ => json_pointer::set(contents, &self.property_path, self.expected.clone()),
+    }
+  }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -61,11 +86,21 @@ pub enum FormatMismatchVariant {
   /// - ✓ `rcFile.sortExports` is enabled
   /// - ✘ The `exports` property is not sorted
   ExportsPropertyIsNotSorted,
+  /// - ✓ A `rcFile.valueGroups` group applies to this package
+  /// - ✘ This property does not have the value the group gives it
+  PropertyDiffersFromValueGroup,
+  /// - ✓ A `rcFile.valueGroups` group applies to this package
+  /// - ✘ This property exists, but the group gives it the value `null`
+  PropertyIsBannedByValueGroup,
+  /// - ✓ A `rcFile.valueGroups` group with `strategy: "replace"` applies to this package
+  /// - ✘ This property is within an object the group gives, but is not one of the keys the group gives that object
+  PropertyIsNotInValueGroup,
 }
 
 /// A file containing dependency declarations. Either a `package.json`
-/// (`Package`) or the workspace's `pnpm-workspace.yaml` (`PnpmYaml`, unit
-/// variant — yaml lives on `Disk.pnpm_workspace`). `Package` is a struct
+/// (`Package`), the workspace's `pnpm-workspace.yaml` (`PnpmYaml`, unit
+/// variant — yaml lives on `Disk.pnpm_workspace`) or the root `.yarnrc.yml`
+/// (`YarnRc`, unit variant — yaml lives on `Disk.yarnrc`). `Package` is a struct
 /// variant carrying an index into `disk.package_json_files`, the cached
 /// package name, and any formatting mismatches detected by
 /// `visit_formatting`.
@@ -80,22 +115,26 @@ pub enum Source {
     formatting_mismatches: Vec<FormatMismatch>,
   },
   PnpmYaml,
+  YarnRc,
 }
 
 impl Source {
   /// A short label for this source. Returns the package's name for
-  /// `Package`, or the literal string `"pnpm-workspace.yaml"` for `PnpmYaml`.
+  /// `Package`, or the yaml file's name for `PnpmYaml` and `YarnRc`.
   pub fn name(&self) -> &str {
     match self {
       Source::Package { name, .. } => name.as_str(),
       Source::PnpmYaml => "pnpm-workspace.yaml",
+      Source::YarnRc => ".yarnrc.yml",
     }
   }
 
+  #[cfg(test)]
   pub fn kind(&self) -> SourceKind {
     match self {
       Source::Package { .. } => SourceKind::PackageJson,
       Source::PnpmYaml => SourceKind::PnpmWorkspace,
+      Source::YarnRc => SourceKind::YarnRc,
     }
   }
 }

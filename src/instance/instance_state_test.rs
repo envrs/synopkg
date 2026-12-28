@@ -1,4 +1,5 @@
 use crate::{
+  catalog_name::CatalogName,
   instance::{FixableInstance, InstanceState, SuspectInstance, UnfixableInstance, ValidInstance},
   specifier::Specifier,
 };
@@ -9,14 +10,14 @@ fn name_of(state: InstanceState) -> String {
 
 #[test]
 fn state_get_name_strips_payload_for_not_using_catalog_tuple_variant() {
-  let s = InstanceState::fixable(FixableInstance::NotUsingCatalog("react18".to_string()));
+  let s = InstanceState::fixable(FixableInstance::NotUsingCatalog(CatalogName::Named("react18".to_string())));
   assert_eq!(name_of(s), "NotUsingCatalog");
 }
 
 #[test]
 fn state_get_name_strips_payload_for_missing_from_catalog_struct_variant() {
   let s = InstanceState::fixable(FixableInstance::MissingFromCatalog {
-    catalog_name: "default".to_string(),
+    catalog_name: CatalogName::Default,
     winning_specifier: Specifier::new("^18.0.0"),
   });
   assert_eq!(name_of(s), "MissingFromCatalog");
@@ -24,7 +25,9 @@ fn state_get_name_strips_payload_for_missing_from_catalog_struct_variant() {
 
 #[test]
 fn state_get_name_strips_payload_for_missing_from_catalog_and_non_semver_mismatch_tuple_variant() {
-  let s = InstanceState::unfixable(UnfixableInstance::MissingFromCatalogAndNonSemverMismatch("react18".to_string()));
+  let s = InstanceState::unfixable(UnfixableInstance::MissingFromCatalogAndNonSemverMismatch(CatalogName::Named(
+    "react18".to_string(),
+  )));
   assert_eq!(name_of(s), "MissingFromCatalogAndNonSemverMismatch");
 }
 
@@ -69,4 +72,49 @@ fn state_get_name_strips_payload_for_pre_existing_tuple_variants() {
 #[test]
 fn state_get_name_unknown_unchanged() {
   assert_eq!(name_of(InstanceState::Unknown), "Unknown");
+}
+
+/// `StatusCode` in `npm/synopkg.ts` is the public type of the `statusCode` printed by
+/// `synopkg json`, so it must name every status the enums below can produce.
+#[test]
+fn typescript_status_code_type_matches_the_status_enums() {
+  use std::collections::BTreeSet;
+  let rust = include_str!("instance_state.rs");
+  let typescript = include_str!("../../npm/synopkg.ts");
+
+  let mut rust_names = BTreeSet::new();
+  for enum_name in [
+    "ValidInstance",
+    "FixableInstance",
+    "UnfixableInstance",
+    "SemverGroupAndVersionConflict",
+    "SuspectInstance",
+  ] {
+    let start = rust.find(&format!("pub enum {enum_name} {{")).expect(enum_name);
+    // variants are the lines indented by exactly two spaces which start with a capital
+    rust_names.extend(
+      rust[start..]
+        .lines()
+        .skip(1)
+        .take_while(|line| *line != "}")
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|line| line.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>()),
+    );
+  }
+
+  let type_body = typescript
+    .split("export type StatusCode =")
+    .nth(1)
+    .and_then(|rest| rest.split(';').next())
+    .expect("npm/synopkg.ts defines StatusCode");
+  // the names are the text between each pair of single quotes
+  let typescript_names: BTreeSet<String> = type_body.split('\'').skip(1).step_by(2).map(String::from).collect();
+
+  let missing: Vec<_> = rust_names.difference(&typescript_names).collect();
+  let unknown: Vec<_> = typescript_names.difference(&rust_names).collect();
+  assert!(
+    missing.is_empty() && unknown.is_empty(),
+    "npm/synopkg.ts StatusCode is out of sync. Missing: {missing:?}. Not a real status: {unknown:?}"
+  );
 }

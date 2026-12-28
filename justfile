@@ -1,5 +1,5 @@
 set dotenv-required := true
-set dotenv-filename := ".env"
+set dotenv-filename := "env/default.env"
 
 no_pattern := ""
 
@@ -50,13 +50,18 @@ lint:
     just check-clippy
     just check-for-updates
 
+# Lint/build docs
+docs-lint:
+    mdbook build docs
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+
 # Run cargo check
 check-cargo:
     cargo check --locked
 
 # Check for formatting issues
 check-formatting:
-    cargo fmt --all -- --check --verbose
+    cargo +nightly fmt --all -- --check --verbose
 
 # Check for clippy warnings
 check-clippy:
@@ -76,11 +81,11 @@ check-unused-dependencies:
 
 # Run the release github action locally
 run-release-action:
-    act --workflows .github/workflows/release.yml workflow_dispatch
+    act --workflows .github/workflows/release.yaml workflow_dispatch
 
 # Run the CI github action locally
 run-ci-action:
-    act --workflows .github/workflows/ci.yml pull_request
+    act --workflows .github/workflows/ci.yaml pull_request
 
 # ==============================================================================
 # Benchmark & Profile
@@ -129,7 +134,7 @@ benchmark-compare:
         --command-name "current" "../../target/debug/synopkg list"
     echo ""
     echo "Results saved to benchmark-results.md"
-    prettier --write target/benchmark-results.md
+    if command -v prettier >/dev/null 2>&1; then prettier --write target/benchmark-results.md; fi
     cat ../../target/benchmark-results.md
 
 flamegraph:
@@ -257,8 +262,8 @@ build-local:
 
     rm -rf npm/packages
     cargo build --release --locked --target x86_64-apple-darwin
-    just --dotenv-filename .env.darwin-x64 create-npm-binary-package
-    just --dotenv-filename .env.darwin-x64 create-npm-root-package
+    just --dotenv-filename env/darwin-x64.env create-npm-binary-package
+    just --dotenv-filename env/darwin-x64.env create-npm-root-package
     just patch-local
     cd npm/packages/synopkg
     npm install
@@ -301,6 +306,7 @@ create-npm-binary-package:
     mkdir -p "$NODE_PKG_DIR_PATH/bin"
     cp "$RUST_BINARY_PATH" "$NODE_PKG_RUST_BINARY_PATH"
     cp README.md "$NODE_PKG_DIR_PATH/README.md"
+    cp LICENSE "$NODE_PKG_DIR_PATH/LICENSE"
     just create-npm-binary-package-json
 
 # Create the package.json file for an npm package for a specific target

@@ -2,14 +2,14 @@ use {
   crate::{
     errors::UnsupportedConfigError,
     rcfile::{
-      RawRcfile, Rcfile,
+      RawRcfile, Rcfile, compute_all_dependency_types,
       semver_group::AnySemverGroup,
       update_group::{AnyUpdateGroup, UpdateGroup, UpdatePolicy},
     },
+    specifier::update_target::UpdateTarget,
     version_group::{AnyVersionGroup, VersionGroup},
   },
   serde_json::json,
-  synopkg_specifier::update_target::UpdateTarget,
 };
 
 #[test]
@@ -31,24 +31,44 @@ fn raw_minimum_release_age_captures_user_value() {
 }
 
 #[test]
-fn try_from_falls_back_to_default_when_user_did_not_set() {
-  let raw: RawRcfile = serde_json::from_value(json!({})).unwrap();
+fn raw_minimum_release_age_exclude_captures_entries() {
+  let raw: RawRcfile = serde_json::from_value(json!({ "minimumReleaseAgeExclude": ["foo", "@myorg/*", "bar@1.0.0 || 1.0.1"] })).unwrap();
+  assert_eq!(
+    raw.minimum_release_age_exclude,
+    Some(vec!["foo".to_string(), "@myorg/*".to_string(), "bar@1.0.0 || 1.0.1".to_string()])
+  );
+}
+
+#[test]
+fn try_from_keeps_an_empty_minimum_release_age_exclude_list() {
+  let raw: RawRcfile = serde_json::from_value(json!({ "minimumReleaseAgeExclude": [] })).unwrap();
   let rcfile = Rcfile::try_from(raw).unwrap();
-  assert_eq!(rcfile.minimum_release_age, 1440);
+  assert_eq!(rcfile.minimum_release_age_exclude, Some(vec![]));
+}
+
+#[test]
+fn raw_rcfile_defaults_when_every_key_is_omitted() {
+  let raw: RawRcfile = serde_json::from_value(json!({})).unwrap();
+  assert!(raw.custom_types.is_empty());
+  assert_eq!(raw.indent, None);
+  assert_eq!(raw.minimum_release_age_exclude, None);
+  assert!(raw.sort_packages);
+  assert!(raw.source.is_empty());
+  assert!(!raw.strict);
 }
 
 #[test]
 fn try_from_uses_user_value_when_set() {
   let raw: RawRcfile = serde_json::from_value(json!({ "minimumReleaseAge": 60 })).unwrap();
   let rcfile = Rcfile::try_from(raw).unwrap();
-  assert_eq!(rcfile.minimum_release_age, 60);
+  assert_eq!(rcfile.minimum_release_age, Some(60));
 }
 
 #[test]
 fn try_from_preserves_zero_when_user_disables_filter() {
   let raw: RawRcfile = serde_json::from_value(json!({ "minimumReleaseAge": 0 })).unwrap();
   let rcfile = Rcfile::try_from(raw).unwrap();
-  assert_eq!(rcfile.minimum_release_age, 0);
+  assert_eq!(rcfile.minimum_release_age, Some(0));
 }
 
 #[test]
@@ -142,21 +162,28 @@ fn valid_v14_config_has_no_unknown_fields() {
 fn validate_unknown_fields_returns_deprecated_errors() {
   let raw: RawRcfile = serde_json::from_value(json!({
     "dependencyTypes": ["prod"],
+    "specifierTypes": ["exact"],
     "lintFormatting": true,
+    "lintSemverRanges": true,
+    "lintVersions": true,
   }))
   .unwrap();
   let errors = raw.validate_unknown_fields().unwrap_err();
-  assert_eq!(errors.len(), 2);
-  assert!(
-    errors
-      .iter()
-      .any(|e| matches!(e, UnsupportedConfigError::DeprecatedProperty { property, .. } if property == "dependencyTypes"))
-  );
-  assert!(
-    errors
-      .iter()
-      .any(|e| matches!(e, UnsupportedConfigError::DeprecatedProperty { property, .. } if property == "lintFormatting"))
-  );
+  assert_eq!(errors.len(), 5);
+  for deprecated in [
+    "dependencyTypes",
+    "specifierTypes",
+    "lintFormatting",
+    "lintSemverRanges",
+    "lintVersions",
+  ] {
+    assert!(
+      errors
+        .iter()
+        .any(|e| matches!(e, UnsupportedConfigError::DeprecatedProperty { property, .. } if property == deprecated)),
+      "{deprecated}"
+    );
+  }
 }
 
 #[test]
@@ -188,6 +215,20 @@ fn validate_unknown_fields_returns_nested_unrecognised_errors() {
     errors
       .iter()
       .any(|e| matches!(e, UnsupportedConfigError::UnrecognisedProperty { path } if path == "semverGroups[0].bogus"))
+  );
+}
+
+#[test]
+fn unsupported_config_errors_are_printed_one_per_line() {
+  use crate::errors::UnsupportedConfigErrors;
+  let unrecognised = |path: &str| UnsupportedConfigError::UnrecognisedProperty { path: path.to_string() };
+  assert_eq!(
+    UnsupportedConfigErrors(vec![unrecognised("a")]).to_string(),
+    "Config property 'a' is not recognised"
+  );
+  assert_eq!(
+    UnsupportedConfigErrors(vec![unrecognised("a"), unrecognised("b")]).to_string(),
+    "Config property 'a' is not recognised\nConfig property 'b' is not recognised"
   );
 }
 
@@ -253,7 +294,7 @@ fn custom_type_with_explicit_source_parses() {
     .find(|dt| dt.name == "x")
     .expect("custom type x should produce a dep type");
   assert_eq!(dt.source, SourceKind::PnpmWorkspace);
-  assert!(!dt.is_catalog_definition);
+  assert!(dt.catalog.is_none());
 }
 
 #[test]
@@ -293,8 +334,11 @@ fn custom_type_without_source_field_defaults_package_json() {
 fn rcfile_catalog_dep_type_names_uses_flag() {
   // Even a customType named "pnpmCatalogLike" (matching v2's prefix filter)
   // must NOT be treated as a catalog dep type — it isn't auto-generated and
-  // its `is_catalog_definition` flag is false.
-  use crate::dependency::{DependencyType, Strategy};
+  // its `catalog` is `None`.
+  use crate::{
+    catalog_name::CatalogName,
+    dependency::{DependencyType, Strategy},
+  };
   let mut rcfile = Rcfile::default();
   // Add a regular user dep type whose name happens to start with "pnpmCatalog".
   rcfile.all_dependency_types.push(DependencyType {
@@ -303,7 +347,7 @@ fn rcfile_catalog_dep_type_names_uses_flag() {
     path: "/x".to_string(),
     strategy: Strategy::VersionsByName,
     source: crate::source::SourceKind::PackageJson,
-    is_catalog_definition: false,
+    catalog: None,
   });
   // Add an actual auto-gen catalog dep type.
   rcfile.all_dependency_types.push(DependencyType {
@@ -312,7 +356,7 @@ fn rcfile_catalog_dep_type_names_uses_flag() {
     path: "/catalog".to_string(),
     strategy: Strategy::VersionsByName,
     source: crate::source::SourceKind::PnpmWorkspace,
-    is_catalog_definition: true,
+    catalog: Some(CatalogName::Default),
   });
   let names = rcfile.catalog_dep_type_names_for_test();
   assert_eq!(names, vec!["pnpmCatalog".to_string()]);
@@ -625,4 +669,107 @@ mod comment_properties {
     .unwrap();
     assert!(raw.validate_unknown_fields().is_ok());
   }
+}
+
+fn raw_with_custom_types(custom_types: serde_json::Value) -> RawRcfile {
+  serde_json::from_value(json!({ "customTypes": custom_types })).unwrap()
+}
+
+const RECOGNISED_STRATEGIES: [&str; 4] = ["name@version", "name~version", "version", "versionsByName"];
+
+#[test]
+fn custom_type_with_unrecognised_strategy_is_an_error_naming_the_type_and_the_valid_strategies() {
+  let raw = raw_with_custom_types(json!({ "myType": { "strategy": "bogus", "path": "x" } }));
+  let message = compute_all_dependency_types(&raw.custom_types).unwrap_err().to_string();
+  for expected in ["myType", "bogus"].into_iter().chain(RECOGNISED_STRATEGIES) {
+    assert!(message.contains(expected), "should mention '{expected}', got: {message}");
+  }
+}
+
+#[test]
+fn custom_type_strategy_must_match_exactly() {
+  for strategy in ["", "VersionsByName", "versionsbyname", " version", "name~Version", "name@version "] {
+    let raw = raw_with_custom_types(json!({ "myType": { "strategy": strategy, "path": "x" } }));
+    let err = compute_all_dependency_types(&raw.custom_types).expect_err(&format!("strategy '{strategy}' should be rejected"));
+    assert!(
+      err.to_string().contains("myType"),
+      "'{strategy}' error should name the type, got: {err}"
+    );
+  }
+}
+
+#[test]
+fn every_recognised_strategy_is_valid() {
+  for strategy in RECOGNISED_STRATEGIES {
+    let raw = raw_with_custom_types(json!({ "myType": { "strategy": strategy, "namePath": "n", "path": "x" } }));
+    assert!(
+      compute_all_dependency_types(&raw.custom_types).is_ok(),
+      "strategy '{strategy}' should be valid"
+    );
+  }
+}
+
+#[test]
+fn name_path_is_not_required_by_strategies_that_do_not_read_it() {
+  for strategy in ["name@version", "version", "versionsByName"] {
+    let raw = raw_with_custom_types(json!({ "myType": { "strategy": strategy, "path": "x" } }));
+    assert!(
+      compute_all_dependency_types(&raw.custom_types).is_ok(),
+      "strategy '{strategy}' should be valid without namePath"
+    );
+  }
+}
+
+#[test]
+fn a_bad_custom_type_fails_the_config_even_beside_a_good_one() {
+  let raw = raw_with_custom_types(json!({
+    "good": { "strategy": "versionsByName", "path": "a" },
+    "bad": { "strategy": "bogus", "path": "b" }
+  }));
+  let message = compute_all_dependency_types(&raw.custom_types).unwrap_err().to_string();
+  assert!(message.contains("bad"), "should name the bad type, got: {message}");
+  assert!(!message.contains("good"), "should not name the good type, got: {message}");
+}
+
+#[test]
+fn invalid_custom_type_strategy_fails_rcfile_try_from() {
+  for (custom_type, expected) in [
+    (json!({ "strategy": "bogus", "path": "x" }), "bogus"),
+    (json!({ "strategy": "name~version", "path": "x" }), "namePath"),
+  ] {
+    let raw = raw_with_custom_types(json!({ "myType": custom_type }));
+    let message = Rcfile::try_from(raw).unwrap_err().to_string();
+    assert!(
+      message.contains("myType") && message.contains(expected),
+      "should mention 'myType' and '{expected}', got: {message}"
+    );
+  }
+}
+
+#[test]
+fn dependency_types_are_in_a_stable_order() {
+  use crate::rcfile::compute_all_dependency_types;
+  let raw: RawRcfile = serde_json::from_value(json!({
+    "customTypes": {
+      "b": { "strategy": "versionsByName", "path": "b" },
+      "a": { "strategy": "versionsByName", "path": "a" }
+    }
+  }))
+  .unwrap();
+  let dep_types = compute_all_dependency_types(&raw.custom_types).expect("compute should succeed");
+  let names: Vec<&str> = dep_types.iter().map(|dt| dt.name.as_str()).collect();
+  assert_eq!(
+    names,
+    [
+      "dev",
+      "local",
+      "overrides",
+      "peer",
+      "pnpmOverrides",
+      "prod",
+      "resolutions",
+      "a",
+      "b"
+    ]
+  );
 }

@@ -3,13 +3,16 @@
 mod cache_test;
 
 use {
-  crate::{disk::DiskIo, registry::client::AllPackageVersions},
+  crate::{disk::DiskIo, env::Env, registry::client::AllPackageVersions},
   log::debug,
   serde::{Deserialize, Serialize},
   std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+      Arc, Mutex,
+      atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
   },
 };
@@ -30,9 +33,21 @@ pub struct CacheEntry {
   pub data: Arc<AllPackageVersions>,
 }
 
-/// Default location for the cache file: `<tmpdir>/synopkg/cache.json`.
-pub fn default_cache_filepath() -> PathBuf {
-  std::env::temp_dir().join("synopkg").join("cache.json")
+/// Per-user cache location: `$XDG_CACHE_HOME/synopkg/cache.json`, else
+/// `$HOME/.cache/synopkg/cache.json` (or `$USERPROFILE` when `$HOME` is
+/// unset or empty), else `None`: no on-disk cache rather than a world-shared
+/// temp dir.
+pub fn default_cache_filepath(env: &Env) -> Option<PathBuf> {
+  cache_filepath(env.get("XDG_CACHE_HOME"), env.home())
+}
+
+/// Empty env vars count as unset, as the XDG spec requires.
+pub(crate) fn cache_filepath(xdg_cache_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+  let non_empty = |dir: &str| (!dir.is_empty()).then(|| PathBuf::from(dir));
+  xdg_cache_home
+    .and_then(non_empty)
+    .or_else(|| home.and_then(non_empty).map(|dir| dir.join(".cache")))
+    .map(|dir| dir.join("synopkg").join("cache.json"))
 }
 
 /// In-memory cache backed by a JSON file on disk. Read and write
@@ -42,6 +57,7 @@ pub fn default_cache_filepath() -> PathBuf {
 pub struct Cache {
   state: Mutex<CacheState>,
   filepath: PathBuf,
+  dirty: AtomicBool,
 }
 
 impl Cache {
@@ -68,12 +84,16 @@ impl Cache {
     Self {
       state: Mutex::new(state),
       filepath,
+      dirty: AtomicBool::new(false),
     }
   }
 
   /// Prune expired entries, then write the in-memory cache to disk via
-  /// `io`. Errors are swallowed.
+  /// `io`. Does nothing unless `store` was called. Errors are swallowed.
   pub fn save<D: DiskIo + ?Sized>(&self, io: &D) {
+    if !self.dirty.load(Ordering::Relaxed) {
+      return;
+    }
     let snapshot = match self.state.lock() {
       Ok(mut guard) => {
         let now = unix_now();
@@ -95,18 +115,25 @@ impl Cache {
       }
     };
     match io.write_bytes(&self.filepath, &bytes) {
-      Ok(()) => debug!("registry cache saved to {}", self.filepath.display()),
+      Ok(()) => {
+        #[cfg(unix)]
+        {
+          use std::os::unix::fs::PermissionsExt;
+          let _ = std::fs::set_permissions(&self.filepath, std::fs::Permissions::from_mode(0o600));
+        }
+        debug!("registry cache saved to {}", self.filepath.display());
+      }
       Err(err) => debug!("registry cache write failed at {}: {err}", self.filepath.display()),
     }
   }
 
   /// Return a cached response for `url` when present and not expired.
-  /// Expired entries are evicted.
+  /// Expired or future-dated entries are evicted.
   pub fn lookup(&self, url: &str) -> Option<Arc<AllPackageVersions>> {
     let now = unix_now();
     let mut state = self.state.lock().ok()?;
     let entry = state.entries.get(url)?;
-    if now.saturating_sub(entry.cached_at) < CACHE_TTL_SECS {
+    if entry.cached_at <= now && now.saturating_sub(entry.cached_at) < CACHE_TTL_SECS {
       return Some(Arc::clone(&entry.data));
     }
     state.entries.remove(url);
@@ -123,6 +150,7 @@ impl Cache {
         data,
       },
     );
+    self.dirty.store(true, Ordering::Relaxed);
   }
 }
 

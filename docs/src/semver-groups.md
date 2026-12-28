@@ -1,0 +1,85 @@
+export const allDocs = await getCollection("docs");
+export const pages = allDocs
+  .filter(
+    (doc) => doc.id.startsWith("semver-groups/") && doc.id !== "semver-groups",
+  )
+  .sort((a, b) => a.data.title.localeCompare(b.data.title));
+
+Allow some packages to have different semver range rules to the rest of your monorepo. Each dependency can only belong to one semver group, the first rule which matches a given dependency and package will apply.
+
+## Examples
+
+1: Every dependency of `@myrepo/library` should have a semver range of `~`, regardless of what the rest of the monorepo uses:
+
+```json title=".synopkgrc.json"
+{
+  "semverGroups": [
+    {
+      "packages": ["@myrepo/library"],
+      "range": "~"
+    }
+  ]
+}
+```
+
+2: Every dependency of `@myrepo/library` whose name matches `@foo/**` should have a semver range of `^`, regardless of what the rest of that package or the rest of the monorepo uses:
+
+```json title=".synopkgrc.json"
+{
+  "semverGroups": [
+    {
+      "dependencies": ["@foo/**"],
+      "packages": ["@myrepo/library"],
+      "range": "^"
+    }
+  ]
+}
+```
+
+3: Every dependency in the monorepo whose name matches `@foo/**` should have a semver range of `~`, regardless of what the rest of the monorepo uses:
+
+```json title=".synopkgrc.json"
+{
+  "semverGroups": [
+    {
+      "dependencies": ["@foo/**"],
+      "range": "~"
+    }
+  ]
+}
+```
+
+4: Production dependencies should have fixed version numbers, but development and peer dependencies can be broader.
+
+```json title=".synopkgrc.json"
+{
+  "semverGroups": [
+    {
+      "dependencyTypes": [
+        "prod",
+        "resolutions",
+        "overrides",
+        "pnpmOverrides",
+        "local"
+      ],
+      "range": ""
+    },
+    {
+      "dependencyTypes": ["dev"],
+      "range": "~"
+    },
+    {
+      "dependencyTypes": ["peer"],
+      "range": "^"
+    }
+  ]
+}
+```
+
+An override scoped to a parent or a range, or with a `:prod`, `:optional` or `:peer` suffix, such as pnpm's `qar@1>zoo`, `zoo@<2` or `zoo:prod`, an npm override nested under another dependency, or a Yarn resolution such as `qar/zoo` or `zoo@^1`, is left out of version mismatch checks. A semver group's range applies to it only when the group's [`dependencies`](SEMVER_GROUP_WITH_RANGE#dependencies) matches its key, such as `qar@1>zoo` or `**>zoo`. Otherwise it is left unchanged, including by a semver group with no `dependencies`. See [pnpm Override Keys](REF_DEPENDENCY_TYPES#pnpm-override-keys), [npm Override Keys](REF_DEPENDENCY_TYPES#npm-override-keys) and [Resolution Keys](REF_DEPENDENCY_TYPES#resolution-keys).
+
+## Variants
+
+  {pages.map((page) => (
+    
+  ))}

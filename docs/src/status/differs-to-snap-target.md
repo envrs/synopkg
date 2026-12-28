@@ -1,0 +1,8 @@
+## When this happens
+
+- ✓ Instance is in a [Snapped To](VERSION_GROUP_SNAPPED_TO) version group
+- ✘ Instance mismatches the matching [snapTo](VERSION_GROUP_SNAPPED_TO#snapto-) instance
+
+## Severity
+
+Configurable via [`severity`](REF_SEVERITY) on a [Snapped To](VERSION_GROUP_SNAPPED_TO) version group.

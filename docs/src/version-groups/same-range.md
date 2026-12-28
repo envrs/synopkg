@@ -1,0 +1,90 @@
+Checks that every instance of a dependency uses a semver range that **overlaps** with every other instance in the group. Ranges don't need to be identical, they just need to share at least one version in common (ie. they _intersect_).
+
+This is the loosest version group policy. It does **not** enforce identical versions; the default [Highest Semver](VERSION_GROUP_HIGHEST_SEMVER) group does that. It does **not** enforce same minor versions; use [`sameMinor`](VERSION_GROUP_SAME_MINOR) for that.
+
+> **Caution:**
+`sameRange` only works with semver **ranges** like `^1.2.3`, `>=1.0.0`, or `~2.0.0`. Exact pinned versions like `1.0.0` and `1.0.1` are non-overlapping ranges. They will be flagged as mismatches because no single version satisfies both. If you want to enforce that exact versions share the same minor number, use [`sameMinor`](VERSION_GROUP_SAME_MINOR) instead.
+
+## When to use this
+
+- **Peer dependencies** where different packages legitimately need different ranges, as long as a compatible version can be resolved
+- **Typed dependencies** (`foo` and `@types/foo`) that may move on different release cadences but must coexist
+
+## Examples
+
+**Overlapping ranges**, at least one version satisfies both:
+
+- `>=1.0.0` and `<=2.0.0` ✅ (versions 1.0.0 to 2.0.0 satisfy both)
+- `>=1.0.0` and `^1.2.3` ✅ (versions 1.2.3 to 1.x.x satisfy both)
+- `^1.0.0` and `~1.4.2` ✅ (versions 1.4.2 to 1.4.x satisfy both)
+
+**Non-overlapping ranges**, no version exists in both:
+
+- `>=1.0.0` and `<1.0.0` ✗
+- `~1.0.0` and `1.4.2` ✗ (`~1.0.0` covers 1.0.x, the exact version 1.4.2 is outside it)
+
+Mismatches in a Same Range group are **unfixable**. Synopkg cannot auto-fix them because it doesn't know which range should change. You'll need to resolve these manually.
+
+## Configuration
+
+### policy `Required`
+
+Choose the "sameRange" policy to apply this behaviour to a Version Group.
+
+```json title=".synopkgrc.json"
+{
+  "versionGroups": [
+    {
+      "dependencies": ["eslint"],
+      "policy": "sameRange"
+    }
+  ]
+}
+```
+
+### dependencies `Optional`
+
+### dependencyTypes `Optional`
+
+### specifierTypes `Optional`
+
+### label `Optional`
+
+### packages `Optional`
+
+### severity `Optional`
+
+```json title=".synopkgrc.json"
+{
+  "versionGroups": [
+    {
+      "dependencies": ["eslint"],
+      "policy": "sameRange",
+      "severity": {
+        "SemverRangeMismatch": "warn"
+      }
+    }
+  ]
+}
+```
+
+`SameRangeMismatch` is unfixable. It is always reported as an error and cannot be tuned via `severity`.
+
+## Status Codes
+
+These are all the issues that a {frontmatter.title} Version Group can find:
+
+### Valid
+
+- [SatisfiesSameRangeGroup](STATUS_SATISFIES_SAME_RANGE_GROUP)
+- [IsScopedOverride](STATUS_IS_SCOPED_OVERRIDE)
+- [IsOverrideRemoval](STATUS_IS_OVERRIDE_REMOVAL)
+- [IsOverrideReference](STATUS_IS_OVERRIDE_REFERENCE)
+
+### Fixable
+
+- [SemverRangeMismatch](STATUS_SEMVER_RANGE_MISMATCH)
+
+### Unfixable
+
+- [SameRangeMismatch](STATUS_SAME_RANGE_MISMATCH)

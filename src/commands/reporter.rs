@@ -1,12 +1,14 @@
 use {
   crate::{
+    cli::ReporterKind,
     commands::{json::instance_to_json, ui},
     context::Context,
     instance::Instance,
+    json_pointer,
     source::FormatMismatch,
     version_group::{DependencyCore, VersionGroup},
   },
-  serde_json::json,
+  serde_json::{Value, json},
   std::path::Path,
 };
 
@@ -21,8 +23,26 @@ pub trait FixReporter {
 pub trait FormatReporter {
   fn on_package_header(&self, ctx: &Context, name: &str, filepath: &Path, mismatch_count: usize);
   fn on_mismatch_fixed(&self, ctx: &Context, name: &str, filepath: &Path, mismatch: &FormatMismatch);
-  fn on_mismatch_unfixed(&self, ctx: &Context, name: &str, filepath: &Path, mismatch: &FormatMismatch);
+  /// `actual` is the value the property has, if it has one.
+  fn on_mismatch_unfixed(&self, ctx: &Context, name: &str, filepath: &Path, mismatch: &FormatMismatch, actual: Option<&Value>);
   fn on_no_issues(&self);
+}
+
+/// The reporter which writes what `fix` did in the way the user asked for.
+pub fn for_fix(kind: ReporterKind) -> &'static dyn FixReporter {
+  match kind {
+    ReporterKind::Pretty => &PrettyFixReporter,
+    ReporterKind::Json => &JsonFixReporter,
+  }
+}
+
+/// The reporter which writes what `format` found in the way the user asked
+/// for.
+pub fn for_format(kind: ReporterKind) -> &'static dyn FormatReporter {
+  match kind {
+    ReporterKind::Pretty => &PrettyFormatReporter,
+    ReporterKind::Json => &JsonFormatReporter,
+  }
 }
 
 // — Pretty implementations —
@@ -65,8 +85,8 @@ impl FormatReporter for PrettyFormatReporter {
     ui::package::print_fixed(ctx, mismatch);
   }
 
-  fn on_mismatch_unfixed(&self, ctx: &Context, _name: &str, _filepath: &Path, mismatch: &FormatMismatch) {
-    ui::package::print_invalid(ctx, mismatch);
+  fn on_mismatch_unfixed(&self, ctx: &Context, _name: &str, _filepath: &Path, mismatch: &FormatMismatch, actual: Option<&Value>) {
+    ui::package::print_invalid(ctx, mismatch, actual);
   }
 
   fn on_no_issues(&self) {
@@ -93,6 +113,10 @@ impl FixReporter for JsonFixReporter {
   fn on_unfixable_warning(&self) {}
 }
 
+#[cfg(test)]
+#[path = "reporter_test.rs"]
+mod reporter_test;
+
 pub struct JsonFormatReporter;
 
 impl JsonFormatReporter {
@@ -100,11 +124,16 @@ impl JsonFormatReporter {
     let value = json!({
       "package": name,
       "filePath": filepath.to_string_lossy(),
-      "property": mismatch.property_path.split('/').filter(|part| !part.is_empty()).collect::<Vec<&str>>(),
+      "property": json_property(&mismatch.property_path),
       "statusCode": format!("{:?}", mismatch.variant),
     });
     println!("{}", serde_json::to_string(&value).unwrap());
   }
+}
+
+/// The keys of the property at the JSON pointer `path`.
+fn json_property(path: &str) -> Vec<String> {
+  json_pointer::keys(path).filter(|key| !key.is_empty()).collect()
 }
 
 impl FormatReporter for JsonFormatReporter {
@@ -114,7 +143,7 @@ impl FormatReporter for JsonFormatReporter {
     self.print_mismatch_json(ctx, name, filepath, mismatch);
   }
 
-  fn on_mismatch_unfixed(&self, ctx: &Context, name: &str, filepath: &Path, mismatch: &FormatMismatch) {
+  fn on_mismatch_unfixed(&self, ctx: &Context, name: &str, filepath: &Path, mismatch: &FormatMismatch, _actual: Option<&Value>) {
     self.print_mismatch_json(ctx, name, filepath, mismatch);
   }
 
