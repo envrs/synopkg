@@ -113,7 +113,7 @@ fn is_within_root(path: &Path, root: &Path) -> bool {
 pub(super) fn walk_sequentially(builder: &mut ignore::WalkBuilder, scope: &Arc<WalkScope>) -> Vec<PathBuf> {
   let scope_for_filter = Arc::clone(scope);
   let root = scope.root.clone();
-  builder
+  let mut paths: Vec<PathBuf> = builder
     .filter_entry(move |entry| is_walkable(entry, &scope_for_filter))
     .build()
     .filter_map(|result| match result {
@@ -125,7 +125,9 @@ pub(super) fn walk_sequentially(builder: &mut ignore::WalkBuilder, scope: &Arc<W
     })
     .filter(move |entry| is_json_file(entry, &root))
     .map(|entry| entry.into_path())
-    .collect()
+    .collect();
+  paths.sort();
+  paths
 }
 
 /// Threads used to walk the file system. Listing directories is bound by
@@ -201,7 +203,10 @@ pub(super) fn walk_in_parallel(
     return None;
   }
   let seen = mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner));
-  sort_into_walk_order(&root, &seen)
+  sort_into_walk_order(&root, &seen).map(|mut paths| {
+    paths.sort();
+    paths
+  })
 }
 
 /// Threads which read and parse files while the walk is still finding

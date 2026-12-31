@@ -46,8 +46,7 @@ fn live_disk_io_finds_package_jsons_and_honours_gitignore() {
   }
 
   let io = LiveDiskIo::new();
-  let mut found = io.find_package_jsons(root, &["**/package.json".to_string()]);
-  found.sort();
+  let found = io.find_package_jsons(root, &["**/package.json".to_string()]);
   let mut expected: Vec<PathBuf> = ["package.json", "packages/a/package.json", "packages/b/package.json"]
     .iter()
     .map(|p| root.join(p))
@@ -162,17 +161,9 @@ fn live_disk_io_writes_pretty_json_files() {
 #[test]
 fn atomic_write_surfaces_temp_write_failures() {
   let dir = TempDir::new("temp-fail");
-  let readonly = dir.path().join("readonly");
-  fs::create_dir(&readonly).unwrap();
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    let mut perms = fs::metadata(&readonly).unwrap().permissions();
-    perms.set_mode(0o555);
-    fs::set_permissions(&readonly, perms.clone()).unwrap();
-    let result = LiveDiskIo::new().write_bytes(&readonly.join("out.txt"), b"x");
-    assert!(matches!(result, Err(DiskIoError::FileWrite(_))), "{result:?}");
-    perms.set_mode(0o755);
-    fs::set_permissions(&readonly, perms).unwrap();
-  }
+  let parent = dir.path().join("not-a-directory");
+  fs::write(&parent, b"x").unwrap();
+
+  let result = LiveDiskIo::new().write_bytes(&parent.join("out.txt"), b"x");
+  assert!(matches!(result, Err(DiskIoError::FileWrite(_))), "{result:?}");
 }
